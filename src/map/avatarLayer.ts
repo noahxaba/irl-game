@@ -22,6 +22,9 @@ export class AvatarLayer implements CustomLayerInterface {
   private heading = 0;
   private speed = 0;
   private dt = 0;
+  private frameDt = 0;
+  private turnRate = 0;
+  private lean = 0;
   /** Le personnage est agrandi pour rester lisible vu du ciel. */
   private readonly displayScale = 2.5;
 
@@ -42,8 +45,9 @@ export class AvatarLayer implements CustomLayerInterface {
     this.scene.add(rig.object);
   }
 
-  setPose(p: LngLat, headingDeg: number, speed: number, dt: number): void {
+  setPose(p: LngLat, headingDeg: number, speed: number, dt: number, turnRate = 0): void {
     this.position = p;
+    this.turnRate = turnRate;
     this.heading = headingDeg;
     this.speed = speed;
     this.dt += dt;
@@ -60,10 +64,16 @@ export class AvatarLayer implements CustomLayerInterface {
     const s = merc.meterInMercatorCoordinateUnits() * this.displayScale;
 
     // Le perso est agrandi : on anime à sa vitesse "à son échelle" pour que les pieds ne glissent pas.
+    this.frameDt = this.dt;
     this.rig.update(this.dt, this.speed / this.displayScale);
     this.dt = 0;
     // Cap : 0° = nord. En Three.js (et en glTF), le personnage regarde vers +z.
+    this.rig.object.rotation.order = 'YXZ';
     this.rig.object.rotation.y = Math.PI - (this.heading * Math.PI) / 180;
+    // Penche dans les virages, proportionnellement à la vitesse (comme un vrai coureur).
+    const lean = Math.max(-0.22, Math.min(0.22, ((this.turnRate * Math.PI) / 180) * (this.speed / this.displayScale) * 0.045));
+    this.lean += (lean - this.lean) * Math.min(1, this.frameDt * 8);
+    this.rig.object.rotation.z = this.lean;
 
     const world = new THREE.Matrix4()
       .makeTranslation(merc.x, merc.y, merc.z)

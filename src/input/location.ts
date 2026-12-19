@@ -7,8 +7,9 @@ export const MAX_SPEED = 13;
 /** Temps pour atteindre la vitesse visée (s) : un peu d'élan au départ, arrêt net. */
 const ACCEL_TIME = 0.22;
 const BRAKE_TIME = 0.12;
-/** Vitesse de rotation max du personnage (°/s) : il pivote vite mais sans à-coup. */
-const TURN_RATE = 720;
+/** Rotation du personnage : ressort amorti (pivote vite, sans à-coup ni dépassement). */
+const TURN_STIFFNESS = 13; // rad/s
+const MAX_TURN_RATE = 600; // °/s
 
 const angleDiff = (from: number, to: number) => ((to - from + 540) % 360) - 180;
 const LAST_POS_KEY = 'irl.lastPosition.v1';
@@ -34,6 +35,17 @@ export class Player {
 
   get speed(): number {
     return Math.hypot(this.velocity.east, this.velocity.north);
+  }
+
+  /** Ressort critique sur l'angle : accélère puis ralentit la rotation au lieu de la faire d'un coup. */
+  private steer(diff: number, dt: number): void {
+    const w = TURN_STIFFNESS;
+    const acc = w * w * diff - 2 * w * this.turnRate;
+    this.turnRate = Math.max(-MAX_TURN_RATE, Math.min(MAX_TURN_RATE, this.turnRate + acc * dt));
+    // Ne jamais dépasser la cible en une image.
+    let step = this.turnRate * dt;
+    if (Math.abs(step) > Math.abs(diff) && Math.sign(step) === Math.sign(diff)) step = diff;
+    this.heading = (this.heading + step + 360) % 360;
   }
 
   /** Vraie position du téléphone, une seule fois. */
@@ -66,6 +78,8 @@ export class Player {
 
   /** Vitesse actuelle (m/s), toujours dans la direction où regarde le personnage. */
   private currentSpeed = 0;
+  /** Vitesse de rotation actuelle (°/s, positive = vers la droite). Sert à pencher le personnage dans les virages. */
+  turnRate = 0;
 
   /**
    * Appelé à chaque image. Le joystick est relatif à l'écran :
@@ -81,11 +95,11 @@ export class Player {
       const wanted = (cameraBearingDeg + (Math.atan2(x, y) * 180) / Math.PI + 360) % 360;
       const target = this.nav ? this.nav.guide(this.position, wanted) : wanted;
       const diff = angleDiff(this.heading, target);
-      const maxTurn = TURN_RATE * dt;
-      this.heading = (this.heading + Math.max(-maxTurn, Math.min(maxTurn, diff)) + 360) % 360;
+      this.steer(diff, dt);
       // Demi-tour : on ralentit pendant qu'il pivote, pour ne pas glisser de côté.
       targetSpeed *= Math.max(0.25, Math.cos((Math.min(Math.abs(diff), 120) * Math.PI) / 240) ** 2);
     }
+    else this.steer(0, dt);
     const tau = targetSpeed > this.currentSpeed ? ACCEL_TIME : BRAKE_TIME;
     this.currentSpeed += (targetSpeed - this.currentSpeed) * Math.min(1, dt / tau);
     if (this.currentSpeed < 0.05) this.currentSpeed = 0;

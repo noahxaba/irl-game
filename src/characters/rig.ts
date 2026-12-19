@@ -310,18 +310,63 @@ export class GltfCharacter implements CharacterRig {
     });
   }
 
+  /** Phase commune marche/course (0..1) : les pieds restent synchronisés pendant le fondu. */
+  private phase = 0;
+  private locoStarted = false;
+  private smoothSpeed = 0;
+
+  /**
+   * Locomotion fondue : repos, marche et course jouent ensemble, avec des poids qui suivent la vitesse.
+   * Pas de bascule brusque d'une animation à l'autre, et la cadence des pas colle à la vitesse réelle.
+   */
   update(dt: number, speed: number): void {
-    let next: ClipName = 'idle';
-    if (this.aiming && this.actions.aim) next = 'aim';
-    else if (speed > 3.2 && this.actions.run) next = 'run';
-    else if (speed > 0.3) next = this.actions.walk ? 'walk' : this.actions.run ? 'run' : 'idle';
-    this.play(next, 0.25);
-    const a = this.current ? this.actions[this.current] : undefined;
-    if (a) {
-      if (next === 'run') a.timeScale = Math.min(2.2, Math.max(0.8, speed / this.opts.runSpeed));
-      else if (next === 'walk') a.timeScale = Math.min(1.8, Math.max(0.6, speed / this.opts.walkSpeed));
-      else a.timeScale = 1;
+    const { idle, walk, run, aim } = this.actions;
+    if (this.aiming && aim) {
+      if (this.locoStarted) {
+        this.locoStarted = false;
+        for (const a of [idle, walk, run]) a?.fadeOut(0.25);
+      }
+      this.play('aim', 0.25);
+      this.mixer.update(dt);
+      return;
     }
+    if (!walk || !run || !idle) {
+      // Modèle incomplet : ancien comportement par paliers.
+      let next: ClipName = 'idle';
+      if (speed > 3.2 && run) next = 'run';
+      else if (speed > 0.3) next = walk ? 'walk' : run ? 'run' : 'idle';
+      this.play(next, 0.25);
+      this.mixer.update(dt);
+      return;
+    }
+    if (!this.locoStarted) {
+      this.locoStarted = true;
+      this.current = null;
+      this.mixer.stopAllAction();
+      for (const a of [idle, walk, run]) a.reset().setEffectiveWeight(0).play();
+      idle.setEffectiveWeight(1);
+      walk.timeScale = run.timeScale = 0; // la phase est pilotée à la main
+    }
+    // Vitesse lissée (évite qu'un à-coup de vitesse se voie dans les jambes).
+    this.smoothSpeed += (speed - this.smoothSpeed) * Math.min(1, dt * 10);
+    const v = this.smoothSpeed;
+    const sm = (a: number, b: number, x: number) => {
+      const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+      return t * t * (3 - 2 * t);
+    };
+    const move = sm(0.05, 0.9, v);
+    const r = sm(this.opts.walkSpeed * 1.15, this.opts.runSpeed * 0.75, v);
+    idle.setEffectiveWeight(1 - move);
+    walk.setEffectiveWeight(move * (1 - r));
+    run.setEffectiveWeight(move * r);
+    // Cadence : cycles par seconde, interpolée entre celle de la marche et celle de la course.
+    const wd = walk.getClip().duration, rd = run.getClip().duration;
+    const walkRate = Math.max(0.5, v / this.opts.walkSpeed) / wd;
+    const runRate = Math.max(0.6, v / this.opts.runSpeed) / rd;
+    this.phase = (this.phase + dt * (walkRate + (runRate - walkRate) * r) * (move > 0.01 ? 1 : 0)) % 1;
+    walk.time = this.phase * wd;
+    run.time = this.phase * rd;
+    idle.timeScale = 1;
     this.mixer.update(dt);
   }
 

@@ -211,7 +211,7 @@ function tick(now: number): void {
   if (!paused) player.update(dt, camera.bearing);
   if (previewSpin) player.heading = (player.heading + dt * 40) % 360;
   const moving = player.speed > 0.3;
-  avatar.setPose(player.position, player.heading, player.speed, dt);
+  avatar.setPose(player.position, player.heading, player.speed, dt, player.turnRate);
   decor.follow(player.position, camera.bearing);
   roads.follow(player.position);
   if (snapToStreet && roads.ready) {

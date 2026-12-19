@@ -7,7 +7,10 @@ const angleDiff = (from: number, to: number) => ((to - from + 540) % 360) - 180;
 export const MIN_ZOOM = 16.5;
 export const MAX_ZOOM = 21;
 /** Rotation max de la caméra (°/s). */
-const CAM_TURN = 80;
+const CAM_TURN = 70;
+/** Raideur du ressort de rotation (rad/s) : plus bas = plus doux. */
+const CAM_STIFFNESS = 1.8;
+const LEAD = 0.25;
 
 /**
  * Caméra à la 3e personne, centrée sur le personnage.
@@ -17,6 +20,8 @@ const CAM_TURN = 80;
  */
 export class FollowCamera {
   bearing = 0;
+  private bearingRate = 0;
+  private readonly lead = { east: 0, north: 0 };
   /** Zoom choisi par le joueur (pincement / molette). */
   private baseZoom = 19.4;
   private speedOffset = 0;
@@ -40,12 +45,17 @@ export class FollowCamera {
   update(dt: number, player: Player): void {
     const speedFrac = Math.min(1, player.speed / MAX_SPEED);
     const diff = angleDiff(this.bearing, player.heading);
-    // Se replace doucement derrière le personnage quand il avance (virage en douceur, sans tourner la tête au joueur).
-    // S'il marche vers la caméra (doigt vers le bas), elle ne fait pas de demi-tour brutal : elle attend.
-    if (player.speed > 0.5 && Math.abs(diff) < 115) {
-      const turn = Math.max(-CAM_TURN, Math.min(CAM_TURN, diff * 1.4 * speedFrac ** 0.5)) * dt;
-      this.bearing = (this.bearing + turn + 360) % 360;
-    }
+    // Rotation amortie (ressort) : la caméra démarre et s'arrête en douceur, sans coup de volant.
+    // Elle se replace derrière le personnage seulement quand il avance (pas de demi-tour quand il revient vers elle).
+    const follow = player.speed > 0.5 && Math.abs(diff) < 115;
+    const w = CAM_STIFFNESS * (0.35 + 0.65 * Math.sqrt(speedFrac));
+    const acc = (follow ? w * w * diff : 0) - 2 * w * this.bearingRate;
+    this.bearingRate = Math.max(-CAM_TURN, Math.min(CAM_TURN, this.bearingRate + acc * dt));
+    this.bearing = (this.bearing + this.bearingRate * dt + 360) % 360;
+    // Anticipation devant le personnage, lissée elle aussi.
+    const k = Math.min(1, dt * 2.5);
+    this.lead.east += (player.velocity.east * LEAD - this.lead.east) * k;
+    this.lead.north += (player.velocity.north * LEAD - this.lead.north) * k;
     // Zoom et inclinaison fixes en déplacement : la ville garde toujours la même taille à l'écran.
     this.speedOffset = 0;
     this.pitch = 60;
@@ -59,8 +69,7 @@ export class FollowCamera {
       this.applying = false;
       return;
     }
-    const lead = 0.2; // secondes d'anticipation devant le personnage
-    const c = offsetMeters(player.position, player.velocity.east * lead, player.velocity.north * lead);
+    const c = offsetMeters(player.position, this.lead.east, this.lead.north);
     this.applying = true;
     this.map.jumpTo({
       center: [c.lng, c.lat],
