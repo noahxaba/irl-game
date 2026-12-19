@@ -1,5 +1,7 @@
 import * as maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
+// Le worker de MapLibre est un fichier séparé : on le fait empaqueter par Vite.
+import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
 import './style.css';
 import { bearingDeg, distanceMeters, type LngLat } from './core/geo';
 import { resetSave } from './core/save';
@@ -12,6 +14,8 @@ import { Hud } from './ui/hud';
 
 /** Point de départ si le GPS n'est pas disponible : Paris, place de la République. */
 const FALLBACK_START: LngLat = { lng: 2.3637, lat: 48.8674 };
+
+maplibregl.setWorkerUrl(maplibreWorkerUrl);
 
 const hud = new Hud(document.getElementById('hud')!);
 const joystick = new Joystick(hud.root);
