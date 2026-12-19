@@ -8,6 +8,7 @@ import '@fontsource/outfit/700.css';
 import './style.css';
 import { bearingDeg, distanceMeters, type LngLat } from './core/geo';
 import { resetSave } from './core/save';
+import { BUILD_ID, watchForUpdates } from './core/update';
 import { Joystick } from './input/joystick';
 import { Player } from './input/location';
 import { AvatarLayer } from './map/avatarLayer';
@@ -17,6 +18,7 @@ import { StoryEngine } from './story/storyEngine';
 import { Hud } from './ui/hud';
 
 maplibregl.setWorkerUrl(maplibreWorkerUrl);
+watchForUpdates();
 
 /** Point de départ par défaut : Paris, place de la République. */
 const DEFAULT_START: LngLat = { lng: 2.3637, lat: 48.8674 };
@@ -100,7 +102,7 @@ hud.actionBtn.addEventListener('click', async () => {
   await hud.screen('Missions', lines, ['Fermer']);
 });
 hud.menuBtn.addEventListener('click', async () => {
-  const c = await hud.screen('Menu', ['Prototype · v0.3'], ['Reprendre', 'Me téléporter à ma position (GPS)', 'Recommencer l’histoire']);
+  const c = await hud.screen('Menu', [`Prototype v0.3 · build ${BUILD_ID}`], ['Reprendre', 'Me téléporter à ma position (GPS)', 'Recommencer l’histoire']);
   if (c === 1) await teleportToGps();
   if (c === 2) {
     resetSave();
