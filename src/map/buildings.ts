@@ -93,12 +93,29 @@ export function buildingGeometry(list: Footprint[]): THREE.BufferGeometry {
   return g;
 }
 
+/** Position du joueur et direction de la caméra (repère local, mètres) : sert à « couper » les immeubles qui le cachent. */
+export const buildingView = {
+  uPlayer: { value: new THREE.Vector2() },
+  uForward: { value: new THREE.Vector2(0, -1) },
+};
+
 export function buildingMaterial(): THREE.MeshToonMaterial {
   const m = new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: toonRamp(), side: THREE.DoubleSide });
   m.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, buildingView);
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute vec4 aWall;\nvarying vec4 vWall;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWall = aWall;');
+      .replace('#include <common>', '#include <common>\nattribute vec4 aWall;\nvarying vec4 vWall;\nuniform vec2 uPlayer;\nuniform vec2 uForward;')
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+vWall = aWall;
+// Vue en coupe : les immeubles entre la caméra et le joueur sont rabotés au rez-de-chaussée, pour ne jamais le cacher.
+{
+  vec2 rel = position.xz - uPlayer;
+  float along = dot(rel, uForward);
+  float side = abs(dot(rel, vec2(-uForward.y, uForward.x)));
+  float cut = smoothstep(-2.0, -8.0, along) * (1.0 - smoothstep(30.0, 45.0, side)) * (1.0 - smoothstep(110.0, 140.0, -along));
+  transformed.y = mix(transformed.y, min(transformed.y, 2.6), cut);
+  if (aWall.z < 0.5) vWall.y = transformed.y;
+}`);
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>
 varying vec4 vWall;

@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { distanceMeters, type LngLat } from '../core/geo';
 import { outlineMaterial, toonRamp } from '../characters/rig';
-import { buildingGeometry, buildingMaterial, type Footprint } from './buildings';
+import { buildingGeometry, buildingMaterial, buildingView, type Footprint } from './buildings';
 
 /**
  * Mobilier urbain en 3D autour du joueur : arbres (parcs, grandes avenues) et lampadaires.
@@ -183,9 +183,12 @@ export class CityDecorLayer implements CustomLayerInterface {
     this.scene.add(sun);
   }
 
-  /** Appelé à chaque image avec la position du joueur. */
-  follow(p: LngLat): void {
+  private viewBearing = 0;
+
+  /** Appelé à chaque image avec la position du joueur et l'orientation de la caméra. */
+  follow(p: LngLat, cameraBearing = 0): void {
     this.center = p;
+    this.viewBearing = cameraBearing;
     if (!this.origin || distanceMeters(p, this.origin) > REBUILD_DISTANCE) this.dirty = true;
   }
 
@@ -353,6 +356,10 @@ export class CityDecorLayer implements CustomLayerInterface {
     if (!this.origin) return;
     const merc = maplibregl.MercatorCoordinate.fromLngLat([this.origin.lng, this.origin.lat], 0);
     const s = merc.meterInMercatorCoordinateUnits();
+    const pm = maplibregl.MercatorCoordinate.fromLngLat([this.center.lng, this.center.lat], 0);
+    buildingView.uPlayer.value.set((pm.x - merc.x) / s, (pm.y - merc.y) / s);
+    const b = (this.viewBearing * Math.PI) / 180;
+    buildingView.uForward.value.set(Math.sin(b), -Math.cos(b));
     const world = new THREE.Matrix4()
       .makeTranslation(merc.x, merc.y, merc.z)
       .scale(new THREE.Vector3(s, -s, s))
