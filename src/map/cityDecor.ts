@@ -325,7 +325,7 @@ export class CityDecorLayer implements CustomLayerInterface {
     // --- Immeubles : découpés à leur tuile (plus de doublons qui scintillent), dessinés en 3D ---
     const buildings = new RingGrid();
     const footprints: Footprint[] = [];
-    const seenB = new Set<string>();
+    const seenB = new Map<string, Footprint>();
     for (const f of q('building')) {
       // Contour d'un immeuble décrit aussi par ses « parties » : on ne dessine que les parties (sinon deux murs au même endroit scintillent).
       if (f.properties?.hide_3d) continue;
@@ -342,13 +342,19 @@ export class CityDecorLayer implements CustomLayerInterface {
         const pts = outerLL.map(local);
         if (!pts.some((p: Pt) => near(p, BUILDING_RADIUS - RADIUS))) continue;
         const r = ringOf(pts);
-        const key = `${Math.round(r.minX * 4)},${Math.round(r.minZ * 4)},${Math.round(r.maxX * 4)},${Math.round(r.maxZ * 4)},${Math.round(height)}`;
-        if (seenB.has(key)) continue;
-        seenB.add(key);
+        // Même emprise et même base = même volume (doublon de tuile ou partie superposée) : on garde le plus haut, une seule fois.
+        const key = `${Math.round(r.minX * 2)},${Math.round(r.minZ * 2)},${Math.round(r.maxX * 2)},${Math.round(r.maxZ * 2)},${Math.round(base)}`;
+        const prev = seenB.get(key);
+        if (prev) {
+          prev.height = Math.max(prev.height, height);
+          continue;
+        }
         const holes = (poly.slice(1) as number[][][]).map((h) => clipRing(h, tb)).filter((h) => h.length >= 3).map((h) => h.map(local));
         const seed = Math.abs((Math.round(wx((r.minX + r.maxX) / 2) / 2) % 100003) * 31 + (Math.round(wz((r.minZ + r.maxZ) / 2) / 2) % 100019) * 17) % 99991;
         if (pts.some((p: Pt) => near(p, 80))) buildings.add(r);
-        footprints.push({ outer: pts, holes, height, base, seed });
+        const fp: Footprint = { outer: pts, holes, height, base, seed };
+        seenB.set(key, fp);
+        footprints.push(fp);
         // Objets sur le toit (climatisation, cheminées) pour les immeubles assez grands.
         const area = (r.maxX - r.minX) * (r.maxZ - r.minZ);
         if (area > 60 && near([r.minX, r.minZ], 100)) {
