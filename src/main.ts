@@ -152,7 +152,6 @@ async function loadHeroModel(): Promise<void> {
     }
     const toon = new URLSearchParams(location.search).get('toon') !== '0';
     const rig = await GltfCharacter.load(url, { ...HERO_MODEL.options, illustrated: HERO_MODEL.options.illustrated && toon });
-    (window as unknown as { __irl: unknown }).__irl = { avatar, rig };
     avatar.setRig(rig);
     console.info('[IRL] Modèle chargé, animations :', rig.availableClips.join(', '));
   } catch (err) {
