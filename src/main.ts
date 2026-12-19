@@ -52,6 +52,8 @@ const map = new maplibregl.Map({
   doubleClickZoom: false,
   boxZoom: false,
   attributionControl: { compact: true },
+  // Anticrénelage matériel : arêtes des immeubles et poteaux nets, sans scintillement.
+  canvasContextAttributes: { antialias: true },
 });
 const camera = new FollowCamera(map);
 

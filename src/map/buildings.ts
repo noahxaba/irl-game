@@ -154,6 +154,8 @@ float bayer4(vec2 p) {
   return m[i] / 16.0;
 }
 const vec3 INK = vec3(0.165, 0.086, 0.25);
+// 1 quand un motif répété est assez grand à l'écran pour être net, 0 quand il deviendrait plus fin qu'un pixel (il crénelerait).
+float aa(float coord) { return 1.0 - smoothstep(0.2, 0.45, fwidth(coord)); }
 vec3 awningColor(float i) {
   if (i < 0.5) return vec3(0.94, 0.38, 0.5);
   if (i < 1.5) return vec3(1.0, 0.62, 0.35);
@@ -178,7 +180,7 @@ if (vA.w < 0.5) {
   vec2 id = floor(cell);
   vec2 w = fwidth(cell) * 0.9;
   // Au loin, le détail se fond dans une teinte moyenne au lieu de fourmiller.
-  float detail = 1.0 - smoothstep(0.18, 0.45, max(w.x, w.y));
+  float detail = 1.0 - smoothstep(0.07, 0.2, max(w.x, w.y));
   bool mansard = style < 0.5 && top - base > 11.0 && y > top - fh * 0.95;
   float hi = hash12(id + seed * 1.37);
   bool lit = hi < litRate;
@@ -194,7 +196,7 @@ if (vA.w < 0.5) {
     col = mix(wall * 0.82, shopCol, shop);
     winGlow += shopCol * 0.5 * shop * (1.0 - door);
     float awnMask = smoothstep(0.6 - w.y, 0.6 + w.y, f.y) * (1.0 - smoothstep(0.8 - w.y, 0.8 + w.y, f.y));
-    float stripes = smoothstep(0.5 - w.x * 6.0, 0.5 + w.x * 6.0, fract(u * 0.9));
+    float stripes = mix(0.5, smoothstep(0.42, 0.58, fract(u * 0.9)), aa(u * 0.9));
     vec3 aw = mix(awningColor(awn), vec3(1.0, 0.95, 0.9), stripes * 0.85);
     col = mix(col, aw, awnMask);
     // Enseigne au-dessus du store.
@@ -202,7 +204,7 @@ if (vA.w < 0.5) {
   } else if (mansard) {
     // --- Toit mansardé en zinc avec lucarnes ---
     col = vec3(0.44, 0.38, 0.6);
-    col *= 0.92 + 0.08 * smoothstep(0.45 - w.x * 4.0, 0.5, fract(u * 1.2));
+    col *= 0.96 + 0.04 * mix(0.5, smoothstep(0.4, 0.6, fract(u * 1.2)), aa(u * 1.2));
     float dormer = box(f, vec2(0.33, 0.2), vec2(0.67, 0.75), w);
     col = mix(col, lit ? litCol : glassDark, dormer);
     winGlow += lit ? litCol * 0.5 * dormer : vec3(0.0);
@@ -212,15 +214,15 @@ if (vA.w < 0.5) {
     float frame = box(f, vec2(0.26, 0.16), vec2(0.74, 0.9), w);
     col = mix(col, wall * 0.84, frame);
     vec3 glass = lit ? litCol : glassDark;
-    float refl = smoothstep(0.08, 0.0, abs(f.x - 0.3 - (1.0 - f.y) * 0.5)) * (lit ? 0.0 : 0.35);
+    float refl = smoothstep(0.12, 0.04, abs(f.x - 0.3 - (1.0 - f.y) * 0.5)) * (lit ? 0.0 : 0.3) * detail;
     col = mix(col, mix(glass, vec3(1.0, 0.8, 0.9), refl), win);
     winGlow += lit ? litCol * 0.55 * win : vec3(0.0);
     float balcony = (abs(id.y - 1.0) < 0.5 || abs(id.y - 4.0) < 0.5) ? 1.0 : 0.0;
     float rail = box(f, vec2(-0.1, 0.18), vec2(1.1, 0.34), w) * balcony;
-    float bars = 0.6 + 0.4 * smoothstep(0.4, 0.6, fract(u * 5.0));
+    float bars = mix(0.8, 0.6 + 0.4 * smoothstep(0.35, 0.65, fract(u * 5.0)), aa(u * 5.0));
     col = mix(col, mix(INK, wall, 0.25) * bars, rail * 0.85);
     col = mix(col, wall * 0.78, box(f, vec2(-0.1, -0.02), vec2(1.1, 0.05), w)); // bandeau
-    if (groundZone) col *= 0.93 + 0.07 * smoothstep(0.45, 0.55, fract(y / 0.55)); // pierre de taille
+    if (groundZone) col *= 0.965 + 0.035 * mix(0.0, smoothstep(0.4, 0.6, fract(y / 0.55)) * 2.0 - 1.0, aa(y / 0.55)); // pierre de taille
   } else if (style < 1.5) {
     // --- Tour de verre : mur-rideau, reflets du ciel ---
     float win = box(f, vec2(0.04, 0.08), vec2(0.96, 0.96), w);
@@ -236,7 +238,7 @@ if (vA.w < 0.5) {
     float win = box(f, vec2(0.35, 0.24), vec2(0.65, 0.8), w);
     float shutters = box(f, vec2(0.22, 0.24), vec2(0.35, 0.8), w) + box(f, vec2(0.65, 0.24), vec2(0.78, 0.8), w);
     vec3 shutterCol = mix(vec3(0.36, 0.23, 0.5), vec3(0.95, 0.55, 0.45), step(0.5, fract(seed * 0.173)));
-    shutterCol *= 0.88 + 0.12 * smoothstep(0.4, 0.6, fract(y * 7.0));
+    shutterCol *= 0.94 + 0.06 * mix(0.0, smoothstep(0.35, 0.65, fract(y * 7.0)) * 2.0 - 1.0, aa(y * 7.0));
     col = mix(col, shutterCol, shutters);
     col = mix(col, lit ? litCol : glassDark, win);
     winGlow += lit ? litCol * 0.55 * win : vec3(0.0);
@@ -264,7 +266,7 @@ if (vA.w < 0.5) {
   // Toit : légère variation en grandes dalles, qui s'efface au loin.
   vec2 c = vPos.xz / 3.0;
   vec2 w = fwidth(c);
-  float detail = 1.0 - smoothstep(0.2, 0.5, max(w.x, w.y));
+  float detail = 1.0 - smoothstep(0.06, 0.16, max(w.x, w.y));
   float tile = hash12(floor(c) + vC.w);
   diffuseColor.rgb *= 1.0 + (tile - 0.5) * 0.08 * detail;
 }
@@ -276,7 +278,9 @@ export function buildingMaterial(): THREE.MeshToonMaterial {
     Object.assign(shader.uniforms, buildingView);
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nattribute vec4 aA; attribute vec4 aB; attribute vec4 aC;\nvarying vec4 vA; varying vec4 vB; varying vec4 vC; varying vec3 vPos;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvA = aA; vB = aB; vC = aC; vPos = position;');
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvA = aA; vB = aB; vC = aC; vPos = position;')
+      // Deux murs au même endroit (parties d'un même immeuble) : le plus haut passe devant, sans clignoter.
+      .replace('#include <project_vertex>', '#include <project_vertex>\ngl_Position.z -= min(aB.x, 80.0) * 1.0e-7 * gl_Position.w;');
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>\n${FRAG_HEAD}`)
       .replace('#include <color_fragment>', `#include <color_fragment>\n${FRAG_BODY}`)
