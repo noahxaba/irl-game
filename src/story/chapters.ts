@@ -2,7 +2,8 @@
  * Mode histoire, décrit en données.
  * Les objectifs sont placés en mètres autour d'un point d'ancrage
  * (la position du joueur quand il lance le chapitre), donc le chapitre
- * fonctionne dans n'importe quelle ville.
+ * fonctionne dans n'importe quelle ville. Le joueur se déplace librement,
+ * les distances peuvent donc être grandes (centaines de mètres).
  *
  * Plus tard : ancrer les objectifs sur de vrais lieux publics OSM
  * (places, parcs, gares), jamais sur écoles, hôpitaux ou propriétés privées.
@@ -30,7 +31,7 @@ export const chapters: Chapter[] = [
       {
         id: 'meet-contact',
         title: 'Retrouver le contact',
-        offset: { east: 60, north: 90 },
+        offset: { east: 150, north: 220 },
         radius: 20,
         dialogue: [
           { speaker: 'Vex', text: "Te voilà. On m'a dit que tu savais te faire discret." },
@@ -40,14 +41,14 @@ export const chapters: Chapter[] = [
       {
         id: 'pickup',
         title: 'Récupérer le colis',
-        offset: { east: -80, north: 160 },
+        offset: { east: -260, north: 420 },
         radius: 20,
         dialogue: [{ speaker: 'Toi', text: "C'est bon, je l'ai. Maintenant, on dégage." }],
       },
       {
         id: 'deliver',
         title: 'Livrer le colis à Vex',
-        offset: { east: 20, north: 30 },
+        offset: { east: 60, north: 80 },
         radius: 20,
         dialogue: [
           { speaker: 'Vex', text: 'Propre. Tu viens de gagner ma confiance.' },

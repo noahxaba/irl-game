@@ -29,8 +29,8 @@ const map = new maplibregl.Map({
   container: 'map',
   style: sunsetCityStyle,
   center: [FALLBACK_START.lng, FALLBACK_START.lat],
-  zoom: 18.3,
-  pitch: 62,
+  zoom: 17.7,
+  pitch: 60,
   maxPitch: 78,
   attributionControl: { compact: true },
 });
@@ -85,13 +85,13 @@ async function startChapter(): Promise<void> {
 hud.setMode(player.mode);
 joystick.setVisible(true);
 hud.modeBtn.addEventListener('click', () => {
-  player.setMode(player.mode === 'gps' ? 'sim' : 'gps');
+  player.setMode(player.mode === 'gps' ? 'free' : 'gps');
   hud.setMode(player.mode);
-  hud.toast(player.mode === 'gps' ? 'Mode GPS : déplace-toi pour de vrai.' : 'Mode simulation : utilise le joystick.');
+  hud.toast(player.mode === 'gps' ? 'Mode GPS : ton personnage suit ta vraie position.' : 'Déplacement libre : utilise le joystick.');
 });
 hud.recenterBtn.addEventListener('click', () => {
   followCamera = true;
-  map.easeTo({ center: [player.position.lng, player.position.lat], zoom: 18.3, pitch: 62 });
+  map.easeTo({ center: [player.position.lng, player.position.lat], zoom: 17.7, pitch: 60 });
 });
 hud.menuBtn.addEventListener('click', async () => {
   const c = await hud.screen('Menu', ['Prototype · v0.1'], ['Reprendre', 'Recommencer l’histoire']);
@@ -134,10 +134,10 @@ map.on('load', async () => {
   const choice = await hud.screen(
     'IRL',
     [
-      'Prototype du mode histoire. La ville réelle autour de toi devient le terrain de jeu.',
-      '⚠️ Sécurité : regarde où tu marches, ne joue jamais en conduisant, reste sur la voie publique et respecte les lieux privés.',
+      'Ta vraie ville devient le terrain de jeu. La partie démarre là où tu es, puis tu te déplaces librement sur la carte.',
+      '⚠️ Si tu passes en mode GPS pour jouer en marchant : regarde où tu vas, et ne joue jamais en conduisant.',
     ],
-    ['Jouer avec mon GPS', 'Tester en simulation'],
+    ['Jouer depuis ma position', 'Jouer à Paris'],
   );
   if (choice === 0) {
     const here = await player.locateOnce();
@@ -145,10 +145,8 @@ map.on('load', async () => {
       player.teleport(here);
       map.jumpTo({ center: [here.lng, here.lat] });
     } else {
-      hud.toast('Position introuvable : départ à Paris, en simulation.', 5000);
+      hud.toast('Position introuvable : départ à Paris.', 5000);
     }
-    player.setMode(here ? 'gps' : 'sim');
-    hud.setMode(player.mode);
   }
   requestAnimationFrame(tick);
   if (story.started) story.resume();

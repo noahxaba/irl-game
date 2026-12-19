@@ -9,11 +9,11 @@ export const palette = {
   landuse: '#ecb6cc',
   park: '#c9a7e0',
   water: '#7b8ee8',
-  roadMinor: '#fff1e6',
-  roadMajor: '#ffd6a8',
-  roadEdge: '#d98bb0',
-  buildingLow: '#f6b38f',
-  buildingMid: '#e48fb0',
+  roadMinor: '#fff6ee',
+  roadMajor: '#ffe0b8',
+  roadEdge: '#c46aa0',
+  buildingLow: '#f2a7c3',
+  buildingMid: '#d892d6',
   buildingHigh: '#9b7fd4',
   label: '#6b3f8c',
   skyTop: '#a77ad6',
@@ -60,7 +60,7 @@ export const sunsetCityStyle: StyleSpecification = {
       layout: { 'line-cap': 'round', 'line-join': 'round' },
       paint: {
         'line-color': palette.roadEdge,
-        'line-width': ['interpolate', ['exponential', 2], ['zoom'], 13, 2, 20, 52],
+        'line-width': ['interpolate', ['exponential', 2], ['zoom'], 13, 2.5, 20, 34],
       },
     },
     {
@@ -72,7 +72,7 @@ export const sunsetCityStyle: StyleSpecification = {
       layout: { 'line-cap': 'round', 'line-join': 'round' },
       paint: {
         'line-color': palette.roadMinor,
-        'line-width': ['interpolate', ['exponential', 2], ['zoom'], 13, 1, 20, 36],
+        'line-width': ['interpolate', ['exponential', 2], ['zoom'], 13, 1.2, 20, 24],
       },
     },
     {
@@ -84,7 +84,7 @@ export const sunsetCityStyle: StyleSpecification = {
       layout: { 'line-cap': 'round', 'line-join': 'round' },
       paint: {
         'line-color': palette.roadMajor,
-        'line-width': ['interpolate', ['exponential', 2], ['zoom'], 13, 1.5, 20, 46],
+        'line-width': ['interpolate', ['exponential', 2], ['zoom'], 13, 1.8, 20, 30],
       },
     },
     {
@@ -93,7 +93,7 @@ export const sunsetCityStyle: StyleSpecification = {
       source: 'osm',
       'source-layer': 'transportation',
       filter: ['in', ['get', 'class'], ['literal', ['path', 'track']]],
-      paint: { 'line-color': '#fff7f0', 'line-dasharray': [2, 1.5], 'line-width': 2 },
+      paint: { 'line-color': '#fff7f0', 'line-opacity': 0.5, 'line-dasharray': [2, 1.5], 'line-width': 1.5 },
     },
     {
       id: 'buildings-3d',
@@ -110,7 +110,7 @@ export const sunsetCityStyle: StyleSpecification = {
         ],
         'fill-extrusion-height': ['coalesce', ['get', 'render_height'], 10],
         'fill-extrusion-base': ['coalesce', ['get', 'render_min_height'], 0],
-        'fill-extrusion-opacity': 0.88,
+        'fill-extrusion-opacity': 0.8,
         'fill-extrusion-vertical-gradient': true,
       },
     },

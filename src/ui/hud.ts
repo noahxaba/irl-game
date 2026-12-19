@@ -50,8 +50,8 @@ export class Hud {
     root.append(this.objective, topButtons, bottom, this.toastBox);
   }
 
-  setMode(mode: 'gps' | 'sim'): void {
-    this.modeBtn.textContent = mode === 'gps' ? '📡 GPS' : '🕹️ Simu';
+  setMode(mode: 'gps' | 'free'): void {
+    this.modeBtn.textContent = mode === 'gps' ? '📡 GPS' : '🕹️ Libre';
   }
 
   setObjective(title: string | null): void {

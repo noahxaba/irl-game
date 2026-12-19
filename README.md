@@ -3,7 +3,7 @@
 Jeu mobile d'action urbaine en monde ouvert, joué sur la vraie carte autour de toi.
 Univers, personnages et noms 100 % originaux.
 
-**Statut :** prototype v0.1 du mode histoire (carte 3D, avatar qui suit le GPS, joystick de simulation, chapitre 1).
+**Statut :** prototype v0.2 du mode histoire (carte 3D au coucher du soleil, départ à ta position, déplacement libre, chapitre 1).
 
 ## Lancer le jeu sur ton PC
 
@@ -31,8 +31,10 @@ Chaque push sur `main` publie automatiquement le jeu (GitHub Actions). L'adresse
 
 ## Contrôles
 
-- **🕹️ Simu** : joystick en bas à gauche (ou ZQSD / flèches au clavier), pour tester sans bouger.
-- **📡 GPS** : le personnage suit ta vraie position.
+- La partie démarre à ta position réelle, puis tu te déplaces **librement** sur la carte.
+- **🕹️ Libre** (par défaut) : joystick en bas à gauche (ou ZQSD / flèches au clavier).
+- **📡 GPS** (option) : le personnage suit ta vraie position, pour jouer en marchant.
+- **✦** affiche la mission en cours.
 - **◎** recentre la caméra, **☰** ouvre le menu.
 
 ## Structure
@@ -51,7 +53,7 @@ Pour écrire une nouvelle mission : ajouter une étape dans `src/story/chapters.
 
 ## Feuille de route
 
-1. ✅ Carte 3D, avatar GPS, simulation, chapitre 1
+1. ✅ Carte 3D, départ GPS + déplacement libre, chapitre 1
 2. Scènes d'action : poursuites, combats, véhicules dans les rues réelles
 3. Missions ancrées sur de vrais lieux publics (OpenStreetMap)
 4. Appli Android / iOS (Capacitor)

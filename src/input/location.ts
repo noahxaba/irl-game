@@ -1,21 +1,22 @@
 import { type LngLat, offsetMeters, lerpLngLat, distanceMeters, bearingDeg } from '../core/geo';
 import type { Joystick } from './joystick';
 
-export type LocationMode = 'gps' | 'sim';
+export type LocationMode = 'gps' | 'free';
 
-/** Vitesse de déplacement en simulation (m/s). ~ course à pied. */
-const SIM_SPEED = 6;
+/** Vitesse de course en déplacement libre (m/s). Joystick à fond = course, à moitié = marche. */
+const RUN_SPEED = 9;
 
 /**
  * Source unique de la position du joueur.
- * - mode "gps" : vraie position du téléphone, lissée.
- * - mode "sim" : déplacement au joystick, pour tester sans sortir.
+ * - mode "free" (par défaut) : la partie démarre à ta position réelle,
+ *   puis tu te déplaces librement au joystick, sans avoir à marcher.
+ * - mode "gps" : le personnage suit ta vraie position (option pour jouer en marchant).
  */
 export class PlayerLocation {
   position: LngLat;
   /** Cap du personnage en degrés (0 = nord). */
   heading = 0;
-  mode: LocationMode = 'sim';
+  mode: LocationMode = 'free';
   accuracy: number | null = null;
   private target: LngLat;
   private watchId: number | null = null;
@@ -32,7 +33,7 @@ export class PlayerLocation {
 
   setMode(mode: LocationMode): void {
     this.mode = mode;
-    this.joystick.setVisible(mode === 'sim');
+    this.joystick.setVisible(mode === 'free');
     if (mode === 'gps') this.startGps();
     else this.stopGps();
   }
@@ -56,10 +57,10 @@ export class PlayerLocation {
 
   /** Appelé à chaque image. dt en secondes. Renvoie true si le joueur bouge. */
   update(dt: number): boolean {
-    if (this.mode === 'sim') {
+    if (this.mode === 'free') {
       const { x, y } = this.joystick.value;
       if (x === 0 && y === 0) return false;
-      this.position = offsetMeters(this.position, x * SIM_SPEED * dt, y * SIM_SPEED * dt);
+      this.position = offsetMeters(this.position, x * RUN_SPEED * dt, y * RUN_SPEED * dt);
       this.target = this.position;
       this.heading = ((Math.atan2(x, y) * 180) / Math.PI + 360) % 360;
       return true;
@@ -86,7 +87,7 @@ export class PlayerLocation {
       (err) => {
         this.onError?.(
           err.code === err.PERMISSION_DENIED
-            ? 'Accès au GPS refusé. Autorise la localisation pour ce site, ou reste en mode simulation.'
+            ? 'Accès au GPS refusé. Autorise la localisation pour ce site, ou reste en déplacement libre.'
             : 'GPS indisponible pour le moment.',
         );
       },
