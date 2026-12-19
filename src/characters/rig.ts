@@ -124,12 +124,14 @@ export class GltfCharacter implements CharacterRig {
 
   private constructor(model: THREE.Object3D, clips: THREE.AnimationClip[], private readonly opts: Required<GltfOptions>) {
     // Mise à l'échelle et pieds au sol.
-    const box = new THREE.Box3().setFromObject(model);
+    model.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(model, true);
     const h = box.max.y - box.min.y || 1;
     const s = opts.height / h;
     model.scale.setScalar(s);
     model.position.y = -box.min.y * s;
     this.object.add(model, groundRing());
+    console.info('[IRL] Modèle : hauteur d’origine', h.toFixed(3), '→ échelle', s.toFixed(3));
 
     if (opts.illustrated) illustrate(model, s);
 
