@@ -476,11 +476,11 @@ export class CityDecorLayer implements CustomLayerInterface {
             if (!near([p.x, p.z], -150)) continue;
             const nx = -p.dz, nz = p.dx;
             for (const side of [1, -1]) {
-              const off = half - 1.3;
+              const off = half - 1.15;
               const x = p.x + nx * off * side, z = p.z + nz * off * side;
               if (wr(x, z, 9) < 0.38 || buildings.hits(x, z, 1.2) || !free(x, z, 5, 'car')) continue;
               const ang = Math.atan2(p.dx, p.dz) + (wr(x, z, 10) < 0.5 ? 0 : Math.PI);
-              put(out.car, x, 0, z, ang, 1.3, 1.3, 1.3, pick(CARS, wr(x, z, 11)));
+              put(out.car, x, 0, z, ang, 1.1, 1.1, 1.1, pick(CARS, wr(x, z, 11)));
             }
           }
       }
