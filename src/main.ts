@@ -42,7 +42,7 @@ const map = new maplibregl.Map({
   pitch: 60,
   maxPitch: 78,
   minZoom: 16.5,
-  maxZoom: 20.5,
+  maxZoom: 22,
   // Règle d'or : la caméra suit toujours le joueur. Seul le zoom est libre (voir camera.ts).
   dragPan: false,
   dragRotate: false,
@@ -67,7 +67,7 @@ applyAppearance(appearance);
 async function editCharacter(firstTime: boolean): Promise<void> {
   paused = true;
   previewSpin = true;
-  camera.focusZoom = 20.4;
+  camera.focusZoom = 21.3;
   hud.bottomBar.style.visibility = 'hidden';
   const before = appearance;
   appearance = await openCreator(hud.root, appearance, applyAppearance, firstTime);

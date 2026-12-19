@@ -5,7 +5,7 @@ import { MAX_SPEED, type Player } from '../input/location';
 const angleDiff = (from: number, to: number) => ((to - from + 540) % 360) - 180;
 
 export const MIN_ZOOM = 16.5;
-export const MAX_ZOOM = 20.5;
+export const MAX_ZOOM = 21;
 
 /**
  * Caméra à la 3e personne, centrée sur le personnage.
@@ -24,8 +24,6 @@ export class FollowCamera {
   focusZoom: number | null = null;
 
   constructor(private readonly map: MlMap) {
-    // Le personnage est placé légèrement sous le centre, pour voir devant lui.
-    map.setPadding({ top: Math.round(window.innerHeight * 0.12), bottom: 0, left: 0, right: 0 });
 
     // Zoom permanent, toujours centré sur le personnage, sans rotation au doigt.
     map.scrollZoom.enable({ around: 'center' });
@@ -51,7 +49,9 @@ export class FollowCamera {
     if (this.focusZoom !== null) {
       // Gros plan fixe sur le personnage (création du personnage).
       this.applying = true;
-      this.map.jumpTo({ center: [player.position.lng, player.position.lat], bearing: this.bearing, zoom: this.focusZoom, pitch: 70 });
+      // Le personnage est remonté au-dessus du panneau de création.
+      const padding = { top: 0, bottom: Math.round(window.innerHeight * 0.6), left: 0, right: 0 };
+      this.map.jumpTo({ center: [player.position.lng, player.position.lat], bearing: this.bearing, zoom: this.focusZoom, pitch: 72, padding });
       this.applying = false;
       return;
     }
@@ -63,6 +63,8 @@ export class FollowCamera {
       bearing: this.bearing,
       zoom: this.baseZoom - this.speedOffset,
       pitch: this.pitch,
+      // Le personnage est placé légèrement sous le centre, pour voir devant lui.
+      padding: { top: Math.round(window.innerHeight * 0.12), bottom: 0, left: 0, right: 0 },
     });
     this.applying = false;
   }
