@@ -10,13 +10,27 @@ import { distanceMeters, type LngLat } from '../core/geo';
 
 /** Demi-largeur praticable (m) : chaussée + trottoir. Mêmes largeurs que style.ts. */
 const HALF_WALK: Record<string, number> = {
-  motorway: 11.5, trunk: 11.5, primary: 9.5, secondary: 8.5, tertiary: 7.5, minor: 6, service: 4.5, path: 2.2, track: 2.5,
+  motorway: 11.5, trunk: 11.5, primary: 9.5, secondary: 8.5, tertiary: 7.5, minor: 6, service: 4.5, path: 2.2, track: 2.5, pedestrian: 4, bridge: 4,
 };
 const RADIUS = 600;
 const REBUILD_DISTANCE = 150;
 const CELL = 40;
 /** Angle max (°) entre le doigt et la rue pour que le personnage s'aligne sur la rue. */
 const SNAP_ANGLE = 45;
+
+type Area = { pts: Array<[number, number]>; minX: number; minZ: number; maxX: number; maxZ: number };
+
+function inArea(a: Area, x: number, z: number): boolean {
+  if (x < a.minX || x > a.maxX || z < a.minZ || z > a.maxZ) return false;
+  let inside = false;
+  const p = a.pts;
+  for (let i = 0, j = p.length - 1; i < p.length; j = i++) {
+    const [xi, zi] = p[i];
+    const [xj, zj] = p[j];
+    if (zi > z !== zj > z && x < ((xj - xi) * (z - zi)) / (zj - zi) + xi) inside = !inside;
+  }
+  return inside;
+}
 
 type Seg = { ax: number; az: number; bx: number; bz: number; dx: number; dz: number; len: number; half: number };
 
@@ -29,6 +43,8 @@ export interface Navigator {
 
 export class RoadNetwork implements Navigator {
   private segs: Seg[] = [];
+  /** Places et zones piétonnes : on y circule librement. */
+  private areas: Area[] = [];
   private grid = new Map<string, number[]>();
   private origin: LngLat | null = null;
   private om = { x: 0, y: 0, unit: 1 };
@@ -77,6 +93,7 @@ export class RoadNetwork implements Navigator {
     const segs: Seg[] = [];
     const grid = new Map<string, number[]>();
     const seen = new Set<string>();
+    const areas: Area[] = [];
     const local = (c: number[]): [number, number] => {
       const m = maplibregl.MercatorCoordinate.fromLngLat([c[0], c[1]], 0);
       return [(m.x - newOm.x) / newOm.unit, (m.y - newOm.y) / newOm.unit];
@@ -85,10 +102,21 @@ export class RoadNetwork implements Navigator {
       const half = HALF_WALK[f.properties?.class as string];
       if (half === undefined || f.properties?.brunnel === 'tunnel') continue;
       const g = f.geometry;
-      // Les places piétonnes sont des polygones : on garde leur contour comme passage.
-      const lines =
-        g.type === 'LineString' ? [g.coordinates] : g.type === 'MultiLineString' ? g.coordinates
-        : g.type === 'Polygon' ? g.coordinates : g.type === 'MultiPolygon' ? g.coordinates.flat() : [];
+      if (g.type === 'Polygon' || g.type === 'MultiPolygon') {
+        // Les places piétonnes sont des polygones : toute leur surface est praticable.
+        const polys = g.type === 'Polygon' ? [g.coordinates] : g.coordinates;
+        for (const poly of polys) {
+          const pts = (poly[0] as number[][]).map(local);
+          let minX = Infinity, minZ = Infinity, maxX = -Infinity, maxZ = -Infinity;
+          for (const [x, z] of pts) {
+            minX = Math.min(minX, x); maxX = Math.max(maxX, x); minZ = Math.min(minZ, z); maxZ = Math.max(maxZ, z);
+          }
+          if (maxX < -RADIUS || minX > RADIUS || maxZ < -RADIUS || minZ > RADIUS) continue;
+          areas.push({ pts, minX, minZ, maxX, maxZ });
+        }
+        continue;
+      }
+      const lines = g.type === 'LineString' ? [g.coordinates] : g.type === 'MultiLineString' ? g.coordinates : [];
       for (const line of lines) {
         const pts = (line as number[][]).map(local);
         for (let i = 1; i < pts.length; i++) {
@@ -115,6 +143,7 @@ export class RoadNetwork implements Navigator {
     }
     if (!segs.length) return; // tuiles pas encore là : on garde l'ancien réseau
     this.segs = segs;
+    this.areas = areas;
     this.grid = grid;
     this.om = newOm;
     this.origin = o;
@@ -143,6 +172,8 @@ export class RoadNetwork implements Navigator {
   guide(p: LngLat, target: number): number {
     if (!this.ready) return target;
     const [x, z] = this.toLocal(p);
+    // Sur une place, on va où on veut.
+    if (this.areas.some((a) => inArea(a, x, z))) return target;
     let best = target;
     let bestDiff = SNAP_ANGLE;
     for (const c of this.around(x, z)) {
@@ -163,6 +194,7 @@ export class RoadNetwork implements Navigator {
   constrain(from: LngLat, to: LngLat): LngLat {
     if (!this.ready) return to;
     const [x, z] = this.toLocal(to);
+    if (this.areas.some((a) => inArea(a, x, z))) return to;
     let best: { px: number; pz: number; d: number; out: number; s: Seg } | null = null;
     for (const c of this.around(x, z, 40)) if (!best || c.out < best.out) best = c;
     if (!best || best.out <= 0) return to;
