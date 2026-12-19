@@ -28,7 +28,7 @@ function outlineMaterial(thickness: number): THREE.MeshBasicMaterial {
   m.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader.replace(
       '#include <begin_vertex>',
-      `#include <begin_vertex>\ntransformed += normalize(objectNormal) * ${thickness.toFixed(4)};`,
+      `#include <begin_vertex>\ntransformed += normalize(normal) * ${thickness.toFixed(4)};`,
     );
   };
   return m;
