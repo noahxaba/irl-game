@@ -34,11 +34,17 @@ const map = new maplibregl.Map({
   container: 'map',
   style: sunsetCityStyle,
   center: [start.lng, start.lat],
-  zoom: 18,
-  pitch: 58,
+  zoom: 19.4,
+  pitch: 60,
   maxPitch: 78,
-  // Règle d'or : la caméra suit toujours le joueur, on ne déplace pas la carte au doigt.
-  interactive: false,
+  minZoom: 16.5,
+  maxZoom: 20.5,
+  // Règle d'or : la caméra suit toujours le joueur. Seul le zoom est libre (voir camera.ts).
+  dragPan: false,
+  dragRotate: false,
+  keyboard: false,
+  doubleClickZoom: false,
+  boxZoom: false,
   attributionControl: { compact: true },
 });
 const camera = new FollowCamera(map);
@@ -47,6 +53,13 @@ const avatar = new AvatarLayer(player.position);
 let objectiveMarker: maplibregl.Marker | null = null;
 let objectiveTarget: LngLat | null = null;
 let paused = true;
+/**
+ * Repère du joystick : la direction de la caméra au moment où on commence à pousser.
+ * Ainsi, pousser à droite fait partir le personnage à droite, puis la caméra
+ * pivote derrière lui sans le faire tourner en rond.
+ */
+let joystickFrame = 0;
+let joystickActive = false;
 
 const story = new StoryEngine(async (e) => {
   switch (e.type) {
@@ -128,7 +141,10 @@ let last = performance.now();
 function tick(now: number): void {
   const dt = Math.min(0.1, (now - last) / 1000);
   last = now;
-  if (!paused) player.update(dt, camera.bearing);
+  const pushing = joystick.value.x !== 0 || joystick.value.y !== 0;
+  if (pushing && !joystickActive) joystickFrame = camera.bearing;
+  joystickActive = pushing;
+  if (!paused) player.update(dt, joystickFrame);
   const moving = player.speed > 0.3;
   avatar.setPose(player.position, player.heading, moving, dt);
   camera.update(dt, player);

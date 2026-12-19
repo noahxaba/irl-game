@@ -4,38 +4,57 @@ import { MAX_SPEED, type Player } from '../input/location';
 
 const angleDiff = (from: number, to: number) => ((to - from + 540) % 360) - 180;
 
+export const MIN_ZOOM = 16.5;
+export const MAX_ZOOM = 20.5;
+
 /**
- * Caméra dynamique : suit toujours le joueur.
- * - se replace doucement derrière lui quand il avance,
- * - recule et s'incline un peu plus quand il va vite,
- * - regarde légèrement devant lui dans le sens de la course.
+ * Caméra à la 3e personne, centrée sur le personnage.
+ * - regarde toujours dans la direction du personnage (elle se place derrière lui),
+ * - zoom libre au pincement (mobile) ou à la molette (PC),
+ * - recule un peu quand on court vite.
  */
 export class FollowCamera {
   bearing = 0;
-  private zoom = 18;
-  private pitch = 58;
+  /** Zoom choisi par le joueur (pincement / molette). */
+  private baseZoom = 19.4;
+  private speedOffset = 0;
+  private pitch = 60;
+  private applying = false;
 
   constructor(private readonly map: MlMap) {
-    // Le joueur est placé un peu sous le centre de l'écran, pour voir plus loin devant.
-    map.setPadding({ top: Math.round(window.innerHeight * 0.15), bottom: 0, left: 0, right: 0 });
+    // Le personnage est placé légèrement sous le centre, pour voir devant lui.
+    map.setPadding({ top: Math.round(window.innerHeight * 0.12), bottom: 0, left: 0, right: 0 });
+
+    // Zoom permanent, toujours centré sur le personnage, sans rotation au doigt.
+    map.scrollZoom.enable({ around: 'center' });
+    map.touchZoomRotate.enable({ around: 'center' });
+    map.touchZoomRotate.disableRotation();
+    map.on('zoom', () => {
+      if (this.applying) return;
+      this.baseZoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, map.getZoom() + this.speedOffset));
+    });
   }
 
   update(dt: number, player: Player): void {
     const speedFrac = Math.min(1, player.speed / MAX_SPEED);
-    if (speedFrac > 0.05) {
+    if (speedFrac > 0.03) {
+      // Se replace derrière le personnage, plus vite quand il court.
       const diff = angleDiff(this.bearing, player.heading);
-      // Tourne surtout quand le joueur avance ; en pas de côté, la caméra dérive lentement.
-      const forward = Math.max(0, Math.cos((diff * Math.PI) / 180));
-      const rate = (0.35 + 1.6 * forward) * speedFrac;
+      const rate = 2 + 3 * speedFrac;
       this.bearing = (this.bearing + diff * Math.min(1, dt * rate) + 360) % 360;
     }
-    const targetZoom = 18 - 0.75 * speedFrac;
-    const targetPitch = 58 + 8 * speedFrac;
-    this.zoom += (targetZoom - this.zoom) * Math.min(1, dt * 2);
-    this.pitch += (targetPitch - this.pitch) * Math.min(1, dt * 2);
+    this.speedOffset += (0.6 * speedFrac - this.speedOffset) * Math.min(1, dt * 2);
+    this.pitch += (60 + 6 * speedFrac - this.pitch) * Math.min(1, dt * 2);
 
-    const lead = 0.5; // secondes d'anticipation
+    const lead = 0.35; // secondes d'anticipation devant le personnage
     const c = offsetMeters(player.position, player.velocity.east * lead, player.velocity.north * lead);
-    this.map.jumpTo({ center: [c.lng, c.lat], bearing: this.bearing, zoom: this.zoom, pitch: this.pitch });
+    this.applying = true;
+    this.map.jumpTo({
+      center: [c.lng, c.lat],
+      bearing: this.bearing,
+      zoom: this.baseZoom - this.speedOffset,
+      pitch: this.pitch,
+    });
+    this.applying = false;
   }
 }

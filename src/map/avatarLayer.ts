@@ -87,7 +87,7 @@ export class AvatarLayer implements CustomLayerInterface {
   private heading = 0;
   private walkTime = 0;
   /** Le personnage est agrandi pour rester lisible vu du ciel. */
-  private readonly displayScale = 5;
+  private readonly displayScale = 2.5;
 
   constructor(start: LngLat) {
     this.position = start;
