@@ -150,7 +150,9 @@ async function loadHeroModel(): Promise<void> {
       const head = await fetch(url, { method: 'HEAD', cache: 'no-store' });
       if (!head.ok) return; // pas encore de modèle : on garde le personnage provisoire
     }
-    const rig = await GltfCharacter.load(url, HERO_MODEL.options);
+    const toon = new URLSearchParams(location.search).get('toon') !== '0';
+    const rig = await GltfCharacter.load(url, { ...HERO_MODEL.options, illustrated: HERO_MODEL.options.illustrated && toon });
+    (window as unknown as { __irl: unknown }).__irl = { avatar, rig };
     avatar.setRig(rig);
     console.info('[IRL] Modèle chargé, animations :', rig.availableClips.join(', '));
   } catch (err) {
