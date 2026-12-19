@@ -48,15 +48,20 @@ def simple_material(name, img, alpha):
 for o in meshes:
     bpy.context.view_layer.objects.active = o
     # Corps : on garde seulement le groupe "body" (supprime les aides MakeHuman cachées par le modificateur Mask).
-    mask = next((m for m in o.modifiers if m.type == 'MASK'), None)
-    if mask and mask.vertex_group in o.vertex_groups:
+    # Modificateurs Mask : aides MakeHuman cachées, et peau cachée sous les vêtements. On supprime ces sommets.
+    for mask in [m for m in o.modifiers if m.type == 'MASK']:
+        if mask.vertex_group not in o.vertex_groups:
+            continue
         gi = o.vertex_groups[mask.vertex_group].index
         bm = bmesh.new(); bm.from_mesh(o.data)
         deform = bm.verts.layers.deform.active
-        kill = [v for v in bm.verts if gi not in v[deform]] if deform else []
-        bmesh.ops.delete(bm, geom=kill, context='VERTS')
-        bm.to_mesh(o.data); bm.free()
-        print(o.name, 'aides supprimées :', len(kill))
+        if deform:
+            inside = lambda v: gi in v[deform] and v[deform][gi] > 0.0
+            kill = [v for v in bm.verts if (inside(v) if mask.invert_vertex_group else not inside(v))]
+            bmesh.ops.delete(bm, geom=kill, context='VERTS')
+            bm.to_mesh(o.data)
+            print(o.name, 'masque', mask.vertex_group, 'sommets supprimés :', len(kill))
+        bm.free()
     for m in list(o.modifiers):
         if m.type != 'ARMATURE':
             o.modifiers.remove(m)

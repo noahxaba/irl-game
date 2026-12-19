@@ -283,6 +283,13 @@ export class GltfCharacter implements CharacterRig {
       part.visible = !!wanted && n.startsWith(wanted);
       if (part.visible) tint(part, a.hairColor, HAIR_TEXTURE_AVG);
     }
+    // Vêtements : couleur du haut (ou de la veste) et du bas.
+    for (const part of this.parts.values()) {
+      const u = part.userData.recolor as { uTop: { value: THREE.Color }; uBottom: { value: THREE.Color } } | undefined;
+      if (!u) continue;
+      u.uTop.value.set(a.jacket ? a.jacketColor : a.topColor);
+      u.uBottom.value.set(a.pantsColor);
+    }
     // Sourcils de la couleur des cheveux.
     for (const [n, part] of this.parts) if (n.startsWith('eyebrow')) tint(part, a.hairColor, HAIR_TEXTURE_AVG);
   }
@@ -345,6 +352,37 @@ const HAIR_FOR_STYLE: Record<Appearance['hairStyle'], string[]> = {
   queue: ['ponytail', 'braid', 'long', 'bob'],
   long: ['long', 'bob', 'braid'],
 };
+const CLOTHES_PART_NAMES = ['suit', 'shirt', 'pants', 'jeans', 'tshirt', 'jacket', 'dress', 'hoodie'];
+
+/**
+ * Vêtement recolorable : la texture est passée en niveaux de gris (on garde plis et coutures),
+ * puis teintée avec la couleur du haut au-dessus de la taille, et celle du bas en dessous.
+ */
+function makeRecolorable(mesh: THREE.Mesh): void {
+  const mat = mesh.material as THREE.MeshToonMaterial;
+  const uniforms = {
+    uTop: { value: new THREE.Color('#fff4ea') },
+    uBottom: { value: new THREE.Color('#2d2a5a') },
+    uWaist: { value: 0.93 },
+  };
+  mat.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, uniforms);
+    shader.vertexShader = shader.vertexShader
+      .replace('void main() {', 'varying float vBindY;\nvoid main() {\n  vBindY = position.y;')
+    shader.fragmentShader = shader.fragmentShader
+      .replace('void main() {', 'uniform vec3 uTop;\nuniform vec3 uBottom;\nuniform float uWaist;\nvarying float vBindY;\nvoid main() {')
+      .replace(
+        '#include <map_fragment>',
+        `#include <map_fragment>
+        float lum = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
+        float shade = clamp(0.35 + lum * 1.6, 0.0, 1.15);
+        diffuseColor.rgb = mix(uBottom, uTop, smoothstep(uWaist - 0.02, uWaist + 0.02, vBindY)) * shade;`,
+      );
+  };
+  mat.color.set(0xffffff);
+  mesh.userData.recolor = uniforms;
+}
+
 /** Teinte un matériau texturé vers une couleur cible (multiplication, plafonnée à 1). */
 function tint(mesh: THREE.Mesh, hex: string, textureAvg: THREE.Color): void {
   const mat = mesh.material as THREE.MeshToonMaterial | THREE.MeshStandardMaterial;
@@ -379,6 +417,7 @@ function illustrate(model: THREE.Object3D, scale: number): void {
       gradientMap: ramp,
     });
     mesh.frustumCulled = false;
+    if (CLOTHES_PART_NAMES.some((c) => mesh.name.toLowerCase().includes(c))) makeRecolorable(mesh);
     const skinned = mesh as THREE.SkinnedMesh;
     const shell = skinned.isSkinnedMesh
       ? (() => {
