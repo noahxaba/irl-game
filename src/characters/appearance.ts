@@ -14,6 +14,8 @@ export type Appearance = {
   beard: Beard;
   /** 0 = fin, 1 = costaud */
   build: number;
+  /** Traits du visage et du corps : 0 = féminins, 1 = masculins */
+  traits: number;
   /** Largeur d'épaules et de hanches, -1..1 */
   shoulders: number;
   hips: number;
@@ -51,6 +53,7 @@ export const DEFAULT_APPEARANCE: Appearance = {
   hairColor: '#141014',
   beard: 'legere',
   build: 0.45,
+  traits: 0.5,
   shoulders: 0.2,
   hips: 0,
   height: 1.78,
@@ -86,6 +89,7 @@ export function randomAppearance(name = ''): Appearance {
     hairColor: pick(HAIR_COLORS.slice(0, 6)),
     beard: pick(BEARDS).id,
     build: Math.random(),
+    traits: Math.random(),
     shoulders: Math.random() * 2 - 1,
     hips: Math.random() * 2 - 1,
     height: 1.6 + Math.random() * 0.32,

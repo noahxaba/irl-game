@@ -211,6 +211,12 @@ export class GltfCharacter implements CharacterRig {
   private readonly mixer: THREE.AnimationMixer;
   private readonly actions: Partial<Record<ClipName, THREE.AnimationAction>> = {};
   private current: ClipName | null = null;
+  private readonly model: THREE.Object3D;
+  private readonly baseScale: number;
+  /** Pièces du modèle (corps, coiffures, vêtements) par nom, et leurs matériaux. */
+  private readonly parts = new Map<string, THREE.Mesh>();
+  private body: THREE.Mesh | null = null;
+  private baseWeights: number[] = [];
   aiming = false;
 
   private constructor(model: THREE.Object3D, clips: THREE.AnimationClip[], private readonly opts: Required<GltfOptions>) {
@@ -221,6 +227,18 @@ export class GltfCharacter implements CharacterRig {
     const s = opts.height / h;
     model.scale.setScalar(s);
     model.position.y = -box.min.y * s;
+    this.model = model;
+    this.baseScale = s;
+    model.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (!m.isMesh || m.userData.outline) return;
+      const key = m.name.replace(/^Human[._]?/, '').toLowerCase() || 'body';
+      if (!this.parts.has(key)) this.parts.set(key, m);
+      if (m.morphTargetDictionary && Object.keys(m.morphTargetDictionary).length && !this.body) {
+        this.body = m;
+        this.baseWeights = [...(m.morphTargetInfluences ?? [])];
+      }
+    });
     this.object.add(model, groundRing());
     console.info('[IRL] Modèle : hauteur d’origine', h.toFixed(3), '→ échelle', s.toFixed(3));
 
@@ -235,6 +253,38 @@ export class GltfCharacter implements CharacterRig {
     }
     if (!this.actions.idle && clips[0]) this.actions.idle = this.mixer.clipAction(clips[0]);
     this.play('idle', 0);
+  }
+
+  /**
+   * Applique l'apparence du joueur au modèle détaillé :
+   * traits (formes du visage et du corps), couleur de peau, taille, corpulence, coiffure.
+   */
+  applyAppearance(a: Appearance): void {
+    // Taille et corpulence.
+    const k = a.height / this.opts.height;
+    const w = 0.92 + a.build * 0.16;
+    this.model.scale.set(this.baseScale * k * w, this.baseScale * k, this.baseScale * k * w);
+    // Traits : les formes MakeHuman « $fe » (féminines) et « $ma » (masculines).
+    const body = this.body;
+    if (body?.morphTargetDictionary && body.morphTargetInfluences) {
+      for (const [name, i] of Object.entries(body.morphTargetDictionary)) {
+        const base = this.baseWeights[i] ?? 0;
+        if (name.includes('$fe')) body.morphTargetInfluences[i] = base * (1 - a.traits) * 2;
+        else if (name.includes('$ma')) body.morphTargetInfluences[i] = base * a.traits * 2;
+      }
+    }
+    // Couleur de peau : la texture de base est une peau claire, on la teinte.
+    if (body) tint(body, a.skin, SKIN_TEXTURE_AVG);
+    // Coiffure : on montre la pièce la plus proche du choix du joueur.
+    const hairParts = [...this.parts.keys()].filter((n) => HAIR_PART_NAMES.some((h) => n.startsWith(h)));
+    const wanted = HAIR_FOR_STYLE[a.hairStyle].find((h) => hairParts.some((n) => n.startsWith(h)));
+    for (const n of hairParts) {
+      const part = this.parts.get(n)!;
+      part.visible = !!wanted && n.startsWith(wanted);
+      if (part.visible) tint(part, a.hairColor, HAIR_TEXTURE_AVG);
+    }
+    // Sourcils de la couleur des cheveux.
+    for (const [n, part] of this.parts) if (n.startsWith('eyebrow')) tint(part, a.hairColor, HAIR_TEXTURE_AVG);
   }
 
   /** Liste des animations trouvées (utile pour vérifier un nouveau modèle). */
@@ -283,6 +333,33 @@ export class GltfCharacter implements CharacterRig {
   }
 }
 
+/** Couleur moyenne des textures MakeHuman de base (pour teinter sans tout assombrir). */
+const SKIN_TEXTURE_AVG = new THREE.Color(0.807, 0.625, 0.517);
+const HAIR_TEXTURE_AVG = new THREE.Color(0.35, 0.27, 0.2);
+const HAIR_PART_NAMES = ['afro', 'short', 'bob', 'long', 'braid', 'ponytail'];
+const HAIR_FOR_STYLE: Record<Appearance['hairStyle'], string[]> = {
+  rase: ['short'],
+  court: ['short', 'bob'],
+  boucles: ['afro', 'short'],
+  afro: ['afro'],
+  queue: ['ponytail', 'braid', 'long', 'bob'],
+  long: ['long', 'bob', 'braid'],
+};
+/** Teinte un matériau texturé vers une couleur cible (multiplication, plafonnée à 1). */
+function tint(mesh: THREE.Mesh, hex: string, textureAvg: THREE.Color): void {
+  const mat = mesh.material as THREE.MeshToonMaterial | THREE.MeshStandardMaterial;
+  if (!mat || !('color' in mat)) return;
+  const target = new THREE.Color(hex);
+  const c = mat.map
+    ? new THREE.Color(
+        Math.min(1.6, target.r / textureAvg.r),
+        Math.min(1.6, target.g / textureAvg.g),
+        Math.min(1.6, target.b / textureAvg.b),
+      )
+    : target;
+  mat.color.copy(c);
+}
+
 /** Passe un modèle en style illustré : cel-shading qui garde les textures, plus un contour. */
 function illustrate(model: THREE.Object3D, scale: number): void {
   const ramp = toonRamp();
@@ -311,6 +388,7 @@ function illustrate(model: THREE.Object3D, scale: number): void {
         })()
       : new THREE.Mesh(mesh.geometry, outline);
     shell.frustumCulled = false;
+    shell.userData.outline = true;
     mesh.add(shell);
   }
 }

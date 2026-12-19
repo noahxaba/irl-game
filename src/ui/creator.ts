@@ -72,7 +72,7 @@ export function openCreator(
       }
       return wrap;
     };
-    const slider = (key: 'build' | 'shoulders' | 'hips' | 'height', min: number, max: number, step: number) => {
+    const slider = (key: 'build' | 'traits' | 'shoulders' | 'hips' | 'height', min: number, max: number, step: number) => {
       const s = el('input', 'slider') as HTMLInputElement;
       s.type = 'range';
       s.min = String(min);
@@ -105,6 +105,7 @@ export function openCreator(
       ],
       Corps: () => [
         row('Taille', slider('height', 1.55, 1.98, 0.01)),
+        row('Traits (féminins ↔ masculins)', slider('traits', 0, 1, 0.01)),
         row('Corpulence', slider('build', 0, 1, 0.01)),
         row('Épaules', slider('shoulders', -1, 1, 0.01)),
         row('Hanches', slider('hips', -1, 1, 0.01)),

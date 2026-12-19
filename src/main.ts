@@ -55,10 +55,11 @@ const camera = new FollowCamera(map);
 
 const avatar = new AvatarLayer(player.position);
 let appearance: Appearance = loadAppearance() ?? DEFAULT_APPEARANCE;
-let usingGltf = false;
+let gltfRig: GltfCharacter | null = null;
 let previewSpin = false;
 function applyAppearance(a: Appearance): void {
-  if (!usingGltf) avatar.setRig(new ProceduralCharacter(a));
+  if (gltfRig) gltfRig.applyAppearance(a);
+  else avatar.setRig(new ProceduralCharacter(a));
   hud.setProfile(a);
 }
 applyAppearance(appearance);
@@ -180,7 +181,8 @@ async function loadHeroModel(): Promise<void> {
     }
     const toon = new URLSearchParams(location.search).get('toon') !== '0';
     const rig = await GltfCharacter.load(url, { ...HERO_MODEL.options, illustrated: HERO_MODEL.options.illustrated && toon });
-    usingGltf = true;
+    gltfRig = rig;
+    rig.applyAppearance(appearance);
     avatar.setRig(rig);
     console.info('[IRL] Modèle chargé, animations :', rig.availableClips.join(', '));
   } catch (err) {
