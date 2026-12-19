@@ -67,7 +67,7 @@ applyAppearance(appearance);
 async function editCharacter(firstTime: boolean): Promise<void> {
   paused = true;
   previewSpin = true;
-  camera.focusZoom = 21.3;
+  camera.focusZoom = 20.5;
   hud.bottomBar.style.visibility = 'hidden';
   const before = appearance;
   appearance = await openCreator(hud.root, appearance, applyAppearance, firstTime);

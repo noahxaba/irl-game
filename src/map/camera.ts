@@ -50,7 +50,7 @@ export class FollowCamera {
       // Gros plan fixe sur le personnage (création du personnage).
       this.applying = true;
       // Le personnage est remonté au-dessus du panneau de création.
-      const padding = { top: 0, bottom: Math.round(window.innerHeight * 0.6), left: 0, right: 0 };
+      const padding = { top: 0, bottom: Math.round(window.innerHeight * 0.5), left: 0, right: 0 };
       this.map.jumpTo({ center: [player.position.lng, player.position.lat], bearing: this.bearing, zoom: this.focusZoom, pitch: 72, padding });
       this.applying = false;
       return;

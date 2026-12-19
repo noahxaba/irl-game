@@ -96,7 +96,8 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #f3c6d3; col
   background: var(--card); border-top: 3px solid var(--violet-deep); border-radius: 22px 22px 0 0;
   padding: 14px 16px calc(14px + env(safe-area-inset-bottom)); box-shadow: 0 -4px 0 var(--violet-deep); }
 .creator-title { font-family: var(--display); font-size: 30px; letter-spacing: 0.04em; line-height: 1; }
-.creator-tabs { display: flex; gap: 6px; overflow-x: auto; }
+.creator-tabs { display: flex; gap: 6px; overflow-x: auto; flex-shrink: 0; padding: 2px 0; }
+.creator-title, .creator-footer { flex-shrink: 0; }
 .tab, .chip { font: inherit; font-weight: 700; font-size: 14px; color: var(--ink); background: #fff; border: 2px solid var(--violet-deep);
   border-radius: 999px; padding: 6px 12px; cursor: pointer; white-space: nowrap; }
 .tab.on, .chip.on { background: var(--hot); color: #fff; }
