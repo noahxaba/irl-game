@@ -99,7 +99,8 @@ export class RoadNetwork implements Navigator {
       return [(m.x - newOm.x) / newOm.unit, (m.y - newOm.y) / newOm.unit];
     };
     for (const f of this.map.querySourceFeatures('osm', { sourceLayer: 'transportation' })) {
-      const half = HALF_WALK[f.properties?.class as string];
+      const cls = f.properties?.class as string;
+      const half = cls === 'path' && f.properties?.subclass === 'pedestrian' ? 5 : HALF_WALK[cls];
       if (half === undefined || f.properties?.brunnel === 'tunnel') continue;
       const g = f.geometry;
       if (g.type === 'Polygon' || g.type === 'MultiPolygon') {

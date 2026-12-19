@@ -130,13 +130,26 @@ export const sunsetCityStyle: StyleSpecification = {
       },
     },
     {
+      // Places et rues piétonnes (surfaces) : dallage clair.
+      id: 'pedestrian-areas',
+      type: 'fill',
+      source: 'osm',
+      'source-layer': 'transportation',
+      filter: ['==', ['geometry-type'], 'Polygon'],
+      paint: { 'fill-color': palette.path },
+    },
+    {
       id: 'paths',
       type: 'line',
       source: 'osm',
       'source-layer': 'transportation',
-      filter: ['in', ['get', 'class'], ['literal', ['path', 'track']]],
+      filter: ['all', ['in', ['get', 'class'], ['literal', ['path', 'track']]], ['!=', ['get', 'brunnel'], 'tunnel'], ['!=', ['geometry-type'], 'Polygon']],
       layout: { 'line-cap': 'round', 'line-join': 'round' },
-      paint: { 'line-color': palette.path, 'line-width': meters(2.2) as never },
+      paint: {
+        'line-color': palette.path,
+        // Rue piétonne : largeur d'une vraie rue ; sentier : 2,2 m.
+        'line-width': meters(['match', ['get', 'subclass'], 'pedestrian', 9, 'cycleway', 3, 2.2]) as never,
+      },
     },
     {
       // Emprise au sol des immeubles (vue de loin). Les immeubles en 3D proches sont dessinés par le jeu (buildings.ts).

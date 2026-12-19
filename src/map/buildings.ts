@@ -149,8 +149,9 @@ float box(vec2 f, vec2 lo, vec2 hi, vec2 w) {
 }
 float bayer4(vec2 p) {
   vec2 q = mod(floor(p), 4.0);
-  float i = q.x + q.y * 4.0;
-  return fract(sin(i * 91.7) * 47.3) ;
+  int i = int(q.x + q.y * 4.0);
+  float m[16] = float[16](0.0, 8.0, 2.0, 10.0, 12.0, 4.0, 14.0, 6.0, 3.0, 11.0, 1.0, 9.0, 15.0, 7.0, 13.0, 5.0);
+  return m[i] / 16.0;
 }
 const vec3 INK = vec3(0.165, 0.086, 0.25);
 vec3 awningColor(float i) {
@@ -167,7 +168,7 @@ const FRAG_BODY = /* glsl */ `
   vec2 rel = vPos.xz - uPlayer;
   if (dot(rel, uForward) < -1.5 && uHoleR > 0.0) {
     float d = distance(gl_FragCoord.xy, uHolePx) / uHoleR;
-    if (d < 1.0 - 0.25 * bayer4(gl_FragCoord.xy)) discard;
+    if (d < 0.88 + 0.12 * bayer4(gl_FragCoord.xy)) discard;
   }
 }
 if (vA.w < 0.5) {
