@@ -13,9 +13,10 @@ export async function checkForUpdate(): Promise<boolean> {
     if (!res.ok) return false;
     const { build } = (await res.json()) as { build: string };
     if (build && build !== BUILD_ID) {
-      const url = new URL(location.href);
-      url.searchParams.set('v', build);
-      location.replace(url.toString());
+      // Rafraîchit la page d'accueil dans le cache du navigateur, puis recharge
+      // la même adresse : le lien d'origine reste toujours à jour.
+      await fetch(location.pathname, { cache: 'reload' });
+      location.reload();
       return true;
     }
   } catch {
@@ -24,11 +25,13 @@ export async function checkForUpdate(): Promise<boolean> {
   return false;
 }
 
-/** Vérifie au lancement, quand on revient sur l'onglet, et toutes les 2 minutes. */
+/** Vérifie au lancement, quand on revient sur l'onglet, et toutes les 30 secondes. */
 export function watchForUpdates(): void {
+  // Nettoie les anciennes adresses du type ?v=... pour garder le lien d'origine.
+  if (location.search) history.replaceState(null, '', location.pathname);
   void checkForUpdate();
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') void checkForUpdate();
   });
-  setInterval(() => void checkForUpdate(), 120_000);
+  setInterval(() => void checkForUpdate(), 30_000);
 }
