@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { distanceMeters, type LngLat } from '../core/geo';
 import { outlineMaterial, toonRamp } from '../characters/rig';
-import { buildingGeometry, buildingMaterial, buildingView, type Footprint } from './buildings';
+import { buildingGeometry, buildingMaterial, type Footprint } from './buildings';
 
 /**
  * Mobilier urbain en 3D autour du joueur : arbres (parcs, grandes avenues) et lampadaires.
@@ -14,7 +14,7 @@ import { buildingGeometry, buildingMaterial, buildingView, type Footprint } from
 
 const RADIUS = 420; // mètres autour du joueur (arbres, lampadaires, voitures)
 const BUILDING_RADIUS = 750;
-const REBUILD_DISTANCE = 120;
+const REBUILD_DISTANCE = 200;
 const MAX_TREES = 2500;
 const MAX_LAMPS = 900;
 
@@ -185,36 +185,6 @@ function lampKind(): Kind {
   ], MAX_LAMPS);
 }
 
-/** Voitures garées : carrosserie teintée, vitres, roues. Échelle légèrement agrandie comme le personnage. */
-function carKind(): Kind {
-  const body = mergeGeometries([
-    new THREE.BoxGeometry(1.8, 0.62, 4.2).translate(0, 0.62, 0),
-    new THREE.BoxGeometry(1.7, 0.2, 4.0).translate(0, 0.98, 0),
-  ])!;
-  const cabin = new THREE.BoxGeometry(1.56, 0.58, 2.1).translate(0, 1.36, -0.25);
-  const glass = mergeGeometries([
-    new THREE.BoxGeometry(1.6, 0.4, 0.05).translate(0, 1.36, 0.82),
-    new THREE.BoxGeometry(1.6, 0.38, 0.05).translate(0, 1.36, -1.32),
-    new THREE.BoxGeometry(0.05, 0.36, 1.8).translate(0.8, 1.38, -0.25),
-    new THREE.BoxGeometry(0.05, 0.36, 1.8).translate(-0.8, 1.38, -0.25),
-  ])!;
-  const wheel = new THREE.CylinderGeometry(0.34, 0.34, 0.26, 10).rotateZ(Math.PI / 2);
-  const wheels = mergeGeometries([
-    wheel.clone().translate(0.82, 0.34, 1.35), wheel.clone().translate(-0.82, 0.34, 1.35),
-    wheel.clone().translate(0.82, 0.34, -1.35), wheel.clone().translate(-0.82, 0.34, -1.35),
-  ])!;
-  const lights = mergeGeometries([
-    new THREE.BoxGeometry(0.4, 0.14, 0.05).translate(0.6, 0.72, 2.11), new THREE.BoxGeometry(0.4, 0.14, 0.05).translate(-0.6, 0.72, 2.11),
-  ])!;
-  return new Kind([
-    { geo: body, mat: toon(0xffffff), outline: 0.05, tint: true },
-    { geo: cabin, mat: toon(0xffffff), outline: 0.04, tint: true },
-    { geo: glass, mat: new THREE.MeshBasicMaterial({ color: 0x5a4790 }) },
-    { geo: wheels, mat: toon(0x2a1a38) },
-    { geo: lights, mat: new THREE.MeshBasicMaterial({ color: 0xfff1c9 }) },
-  ], 1500);
-}
-
 /** Bandes blanches : pointillés centraux et passages piétons, à taille réelle. */
 function stripeKind(): Kind {
   const geo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2).translate(0, 0.03, 0);
@@ -230,7 +200,6 @@ function roofPropKind(): Kind {
 const LEAVES = ['#9a58b8', '#b06fc0', '#8a4fa8', '#c37bc2', '#a364c9', '#d38ab8'].map((c) => new THREE.Color(c));
 const PINES = ['#6e4a9e', '#7d55a8', '#5f4290'].map((c) => new THREE.Color(c));
 const BUSHES = ['#a866b8', '#b97ac4', '#9256a8', '#c88fc8'].map((c) => new THREE.Color(c));
-const CARS = ['#ff6f91', '#ffd26a', '#7b8ee8', '#f4f0ea', '#4a2f6b', '#ff9a5a', '#9b7fd4', '#2f2340', '#e85a7a', '#8fd1c8'].map((c) => new THREE.Color(c));
 const ROOF_PROPS = ['#e9d6e6', '#bfa6c9', '#8d6f9e', '#d7b9c4'].map((c) => new THREE.Color(c));
 
 /** Tuile z14 (celle des données) qui contient un point. */
@@ -282,7 +251,6 @@ export class CityDecorLayer implements CustomLayerInterface {
   private readonly poplars = poplarKind();
   private readonly bushes = bushKind();
   private readonly lamps = lampKind();
-  private readonly cars = carKind();
   private readonly stripes = stripeKind();
   private readonly roofProps = roofPropKind();
   private readonly buildingMesh = new THREE.Mesh(new THREE.BufferGeometry(), buildingMaterial());
@@ -290,12 +258,12 @@ export class CityDecorLayer implements CustomLayerInterface {
   private center: LngLat;
   private dirty = true;
   private lastBuild = 0;
-  private viewBearing = 0;
+  lastBuildings: Array<{ x: number; z: number; seed: number }> = [];
 
   constructor(start: LngLat) {
     this.center = start;
     this.buildingMesh.frustumCulled = false;
-    for (const k of [this.trees, this.pines, this.poplars, this.bushes, this.lamps, this.cars, this.stripes, this.roofProps]) this.scene.add(k.group);
+    for (const k of [this.trees, this.pines, this.poplars, this.bushes, this.lamps, this.stripes, this.roofProps]) this.scene.add(k.group);
     this.scene.add(this.buildingMesh);
     this.scene.add(new THREE.HemisphereLight(0xffd6e8, 0x6b4a9a, 1.6));
     const sun = new THREE.DirectionalLight(0xffc49a, 2.2);
@@ -306,7 +274,7 @@ export class CityDecorLayer implements CustomLayerInterface {
   /** Appelé à chaque image avec la position du joueur et l'orientation de la caméra. */
   follow(p: LngLat, cameraBearing = 0): void {
     this.center = p;
-    this.viewBearing = cameraBearing;
+    void cameraBearing;
     if (!this.origin || distanceMeters(p, this.origin) > REBUILD_DISTANCE) this.dirty = true;
   }
 
@@ -315,8 +283,9 @@ export class CityDecorLayer implements CustomLayerInterface {
     this.renderer = new THREE.WebGLRenderer({ canvas: map.getCanvas(), context: gl, antialias: true });
     this.renderer.autoClear = false;
     // De nouvelles tuiles arrivent : on replace les objets (au plus une fois par seconde).
+    // Seulement quand une nouvelle tuile de données arrive (et non à chaque événement de la carte).
     map.on('sourcedata', (e) => {
-      if (e.sourceId === 'osm' && e.isSourceLoaded) this.dirty = true;
+      if (e.sourceId === 'osm' && e.isSourceLoaded && (e as { tile?: unknown }).tile) this.dirty = true;
     });
   }
 
@@ -324,7 +293,11 @@ export class CityDecorLayer implements CustomLayerInterface {
     const o = this.center;
     const om = maplibregl.MercatorCoordinate.fromLngLat([o.lng, o.lat], 0);
     const unit = om.meterInMercatorCoordinateUnits();
-    const ox = om.x / unit, oz = om.y / unit; // origine en mètres « monde »
+    // Repère « monde » fixe (mètres à l'équateur), indépendant de la position du joueur :
+    // un immeuble ou un arbre garde toujours le même aspect, quelle que soit la reconstruction.
+    const W = 40075016.686;
+    const wx = (x: number) => (om.x + x * unit) * W;
+    const wz = (z: number) => (om.y + z * unit) * W;
     const local = (c: number[]): Pt => {
       const m = maplibregl.MercatorCoordinate.fromLngLat([c[0], c[1]], 0);
       return [(m.x - om.x) / unit, (m.y - om.y) / unit];
@@ -332,7 +305,7 @@ export class CityDecorLayer implements CustomLayerInterface {
     const near = ([x, z]: Pt, extra = 0) => x * x + z * z < (RADIUS + extra) ** 2;
     const q = (layer: string) => this.map.querySourceFeatures('osm', { sourceLayer: layer });
     // Hasard stable attaché au monde (et non au joueur) : un objet reste identique d'une reconstruction à l'autre.
-    const wr = (x: number, z: number, k: number) => rand(Math.round(x + ox) * 0.731 + Math.round(z + oz) * 1.917 + k * 13.1);
+    const wr = (x: number, z: number, k: number) => rand((Math.round(wx(x)) % 100003) * 0.731 + (Math.round(wz(z)) % 100019) * 1.917 + k * 13.1);
 
     const taken = new Set<string>();
     const free = (x: number, z: number, cell: number, tag = '') => {
@@ -342,7 +315,7 @@ export class CityDecorLayer implements CustomLayerInterface {
       return true;
     };
     type Item = { m: THREE.Matrix4; c?: THREE.Color };
-    const out = { tree: [] as Item[], pine: [] as Item[], poplar: [] as Item[], bush: [] as Item[], lamp: [] as Item[], car: [] as Item[], stripe: [] as Item[], prop: [] as Item[] };
+    const out = { tree: [] as Item[], pine: [] as Item[], poplar: [] as Item[], bush: [] as Item[], lamp: [] as Item[], stripe: [] as Item[], prop: [] as Item[] };
     const pos = new THREE.Vector3(), quat = new THREE.Quaternion(), scl = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
     const put = (list: Item[], x: number, y: number, z: number, angle: number, sx: number, sy = sx, sz = sx, c?: THREE.Color) => {
       list.push({ m: new THREE.Matrix4().compose(pos.set(x, y, z), quat.setFromAxisAngle(up, angle), scl.set(sx, sy, sz)), c });
@@ -354,6 +327,8 @@ export class CityDecorLayer implements CustomLayerInterface {
     const footprints: Footprint[] = [];
     const seenB = new Set<string>();
     for (const f of q('building')) {
+      // Contour d'un immeuble décrit aussi par ses « parties » : on ne dessine que les parties (sinon deux murs au même endroit scintillent).
+      if (f.properties?.hide_3d) continue;
       const polys = f.geometry.type === 'Polygon' ? [f.geometry.coordinates] : f.geometry.type === 'MultiPolygon' ? f.geometry.coordinates : [];
       const height = Math.max(3, Number(f.properties?.render_height ?? 10));
       const base = Math.min(height - 1, Number(f.properties?.render_min_height ?? 0));
@@ -371,7 +346,7 @@ export class CityDecorLayer implements CustomLayerInterface {
         if (seenB.has(key)) continue;
         seenB.add(key);
         const holes = (poly.slice(1) as number[][][]).map((h) => clipRing(h, tb)).filter((h) => h.length >= 3).map((h) => h.map(local));
-        const seed = Math.abs(Math.round((r.minX + r.maxX) / 2 + ox) * 31 + Math.round((r.minZ + r.maxZ) / 2 + oz) * 17) % 99991;
+        const seed = Math.abs((Math.round(wx((r.minX + r.maxX) / 2) / 2) % 100003) * 31 + (Math.round(wz((r.minZ + r.maxZ) / 2) / 2) % 100019) * 17) % 99991;
         if (pts.some((p: Pt) => near(p, 80))) buildings.add(r);
         footprints.push({ outer: pts, holes, height, base, seed });
         // Objets sur le toit (climatisation, cheminées) pour les immeubles assez grands.
@@ -391,6 +366,11 @@ export class CityDecorLayer implements CustomLayerInterface {
         }
       }
     }
+    // Pour vérifier la stabilité depuis la console : centre « monde » et graine de chaque immeuble.
+    this.lastBuildings = footprints.map((f) => {
+      const r = ringOf(f.outer);
+      return { x: Math.round(wx((r.minX + r.maxX) / 2)), z: Math.round(wz((r.minZ + r.maxZ) / 2)), seed: f.seed };
+    });
     const geo = buildingGeometry(footprints);
     this.buildingMesh.geometry.dispose();
     this.buildingMesh.geometry = geo;
@@ -413,7 +393,6 @@ export class CityDecorLayer implements CustomLayerInterface {
       const half = HALF_ROAD[cls];
       const avenue = AVENUES.has(cls);
       const major = MAJOR.has(cls);
-      const parking = ['minor', 'tertiary', 'secondary'].includes(cls);
       for (const line of linesOf(f)) {
         const pts = line.map(local);
         if (pts.length < 2) continue;
@@ -469,20 +448,6 @@ export class CityDecorLayer implements CustomLayerInterface {
             }
           }
         }
-        // Voitures garées le long du trottoir, en laissant libres les abords des carrefours.
-        if (parking)
-          for (let d = 12; d < total - 12; d += 6.2) {
-            const p = at(d);
-            if (!near([p.x, p.z], -150)) continue;
-            const nx = -p.dz, nz = p.dx;
-            for (const side of [1, -1]) {
-              const off = half - 1.15;
-              const x = p.x + nx * off * side, z = p.z + nz * off * side;
-              if (wr(x, z, 9) < 0.38 || buildings.hits(x, z, 1.2) || !free(x, z, 5, 'car')) continue;
-              const ang = Math.atan2(p.dx, p.dz) + (wr(x, z, 10) < 0.5 ? 0 : Math.PI);
-              put(out.car, x, 0, z, ang, 1.1, 1.1, 1.1, pick(CARS, wr(x, z, 11)));
-            }
-          }
       }
     }
 
@@ -492,16 +457,19 @@ export class CityDecorLayer implements CustomLayerInterface {
       for (const poly of polys) {
         const ring = ringOf((poly[0] as number[][]).map(local));
         const holes = (poly.slice(1) as number[][][]).map((h) => ringOf(h.map(local)));
-        const g = 9;
-        const minX = Math.max(ring.minX, -RADIUS) + ox, maxX = Math.min(ring.maxX, RADIUS) + ox;
-        const minZ = Math.max(ring.minZ, -RADIUS) + oz, maxZ = Math.min(ring.maxZ, RADIUS) + oz;
+        // Grille de semis en mètres « monde » (≈ 9 m sur place à Paris).
+        const g = 13;
+        const toLocalX = (X: number) => (X / W - om.x) / unit;
+        const toLocalZ = (Z: number) => (Z / W - om.y) / unit;
+        const minX = wx(Math.max(ring.minX, -RADIUS)), maxX = wx(Math.min(ring.maxX, RADIUS));
+        const minZ = wz(Math.max(ring.minZ, -RADIUS)), maxZ = wz(Math.min(ring.maxZ, RADIUS));
         for (let gx = Math.floor(minX / g); gx * g <= maxX; gx++)
           for (let gz = Math.floor(minZ / g); gz * g <= maxZ; gz++) {
-            const seed = (gx % 100000) * 131 + (gz % 100000) * 71;
+            const seed = (gx % 100003) * 131 + (gz % 100019) * 71;
             const r0 = rand(seed);
             if (r0 < 0.22) continue; // clairières
-            const x = gx * g - ox + (rand(seed + 1) - 0.5) * 7;
-            const z = gz * g - oz + (rand(seed + 2) - 0.5) * 7;
+            const x = toLocalX((gx + 0.5 + (rand(seed + 1) - 0.5) * 0.75) * g);
+            const z = toLocalZ((gz + 0.5 + (rand(seed + 2) - 0.5) * 0.75) * g);
             if (!near([x, z]) || !inRing(ring, x, z) || holes.some((h) => inRing(h, x, z)) || buildings.hits(x, z, 1.5)) continue;
             if (!free(x, z, 5, 'park')) continue;
             const sc = 0.75 + rand(seed + 4) * 0.6;
@@ -519,7 +487,6 @@ export class CityDecorLayer implements CustomLayerInterface {
     this.poplars.set(out.poplar);
     this.bushes.set(out.bush);
     this.lamps.set(out.lamp);
-    this.cars.set(out.car);
     this.stripes.set(out.stripe);
     this.roofProps.set(out.prop);
     this.origin = o;
@@ -527,7 +494,7 @@ export class CityDecorLayer implements CustomLayerInterface {
 
   render(_gl: WebGLRenderingContext | WebGL2RenderingContext, options: maplibregl.CustomRenderMethodInput): void {
     const now = performance.now();
-    if (this.dirty && now - this.lastBuild > 1000) {
+    if (this.dirty && now - this.lastBuild > 1500) {
       this.dirty = false;
       this.lastBuild = now;
       this.rebuild();
@@ -542,18 +509,6 @@ export class CityDecorLayer implements CustomLayerInterface {
     const m = new THREE.Matrix4().fromArray(options.defaultProjectionData.mainMatrix as unknown as number[]);
     this.camera.projectionMatrix = m.multiply(world);
 
-    // Trou de visibilité : position du joueur à l'écran (pixels du canevas).
-    const pm = maplibregl.MercatorCoordinate.fromLngLat([this.center.lng, this.center.lat], 0);
-    const px = (pm.x - merc.x) / s, pz = (pm.y - merc.y) / s;
-    buildingView.uPlayer.value.set(px, pz);
-    const b = (this.viewBearing * Math.PI) / 180;
-    buildingView.uForward.value.set(Math.sin(b), -Math.cos(b));
-    const clip = new THREE.Vector4(px, 2.5, pz, 1).applyMatrix4(this.camera.projectionMatrix);
-    const canvas = this.map.getCanvas();
-    if (clip.w > 0) {
-      buildingView.uHolePx.value.set(((clip.x / clip.w) * 0.5 + 0.5) * canvas.width, ((clip.y / clip.w) * 0.5 + 0.5) * canvas.height);
-      buildingView.uHoleR.value = Math.min(canvas.width, canvas.height) * 0.2;
-    }
     this.renderer.resetState();
     this.renderer.render(this.scene, this.camera);
   }

@@ -61,7 +61,7 @@ const decor = new CityDecorLayer(player.position);
 const roads = new RoadNetwork(map, player.position);
 player.nav = roads;
 // Accès de débogage depuis la console du navigateur.
-(window as unknown as { __irl: unknown }).__irl = { map, player, roads };
+(window as unknown as { __irl: unknown }).__irl = { map, player, roads, decor };
 /** Après un départ ou une téléportation : se poser sur la rue la plus proche dès que les rues sont chargées. */
 let snapToStreet = true;
 let appearance: Appearance = loadAppearance() ?? DEFAULT_APPEARANCE;

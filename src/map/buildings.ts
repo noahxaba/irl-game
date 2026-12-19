@@ -163,14 +163,6 @@ vec3 awningColor(float i) {
 `;
 
 const FRAG_BODY = /* glsl */ `
-{
-  // --- Trou de visibilité autour du joueur ---
-  vec2 rel = vPos.xz - uPlayer;
-  if (dot(rel, uForward) < -1.5 && uHoleR > 0.0) {
-    float d = distance(gl_FragCoord.xy, uHolePx) / uHoleR;
-    if (d < 0.88 + 0.12 * bayer4(gl_FragCoord.xy)) discard;
-  }
-}
 if (vA.w < 0.5) {
   float u = vA.x, t = vA.y, len = vA.z;
   float top = vB.x, base = vB.y, fh = vB.z, bay = vB.w;

@@ -46,8 +46,9 @@ export class FollowCamera {
       const turn = Math.max(-CAM_TURN, Math.min(CAM_TURN, diff * 1.4 * speedFrac ** 0.5)) * dt;
       this.bearing = (this.bearing + turn + 360) % 360;
     }
-    this.speedOffset += (0.35 * speedFrac - this.speedOffset) * Math.min(1, dt * 1.2);
-    this.pitch += (60 + 3 * speedFrac - this.pitch) * Math.min(1, dt * 1.2);
+    // Zoom et inclinaison fixes en déplacement : la ville garde toujours la même taille à l'écran.
+    this.speedOffset = 0;
+    this.pitch = 60;
 
     if (this.focusZoom !== null) {
       // Gros plan fixe sur le personnage (création du personnage).
