@@ -17,7 +17,7 @@ export class FollowCamera {
 
   constructor(private readonly map: MlMap) {
     // Le joueur est placé un peu sous le centre de l'écran, pour voir plus loin devant.
-    map.setPadding({ top: Math.round(window.innerHeight * 0.25), bottom: 0, left: 0, right: 0 });
+    map.setPadding({ top: Math.round(window.innerHeight * 0.15), bottom: 0, left: 0, right: 0 });
   }
 
   update(dt: number, player: Player): void {
