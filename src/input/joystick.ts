@@ -1,38 +1,63 @@
-/** Joystick tactile (et clavier ZQSD / WASD / flèches) pour le mode simulation. */
+/**
+ * Joystick invisible : pose le doigt n'importe où sur la carte et glisse.
+ * Le point de contact devient le centre du joystick. Un repère très discret
+ * apparaît seulement pendant le toucher. Deux doigts = zoom (le joystick s'efface).
+ * Au clavier : ZQSD / WASD / flèches.
+ */
 export class Joystick {
-  /** Vecteur normalisé : x = est, y = nord, longueur 0..1 */
+  /** Vecteur normalisé : x = droite, y = haut de l'écran, longueur 0..1 */
   readonly value = { x: 0, y: 0 };
+  /** Distance du doigt (px) pour atteindre la vitesse maximale. */
+  private readonly radius = 60;
   private keys = new Set<string>();
   private touch = { x: 0, y: 0 };
-  private readonly base: HTMLDivElement;
-  private readonly knob: HTMLDivElement;
+  private origin = { x: 0, y: 0 };
   private pointerId: number | null = null;
+  private readonly pointers = new Set<number>();
+  private readonly ring: HTMLDivElement;
+  private readonly knob: HTMLDivElement;
 
-  constructor(parent: HTMLElement) {
-    this.base = document.createElement('div');
-    this.base.className = 'joystick';
+  constructor(surface: HTMLElement, overlayParent: HTMLElement) {
+    this.ring = document.createElement('div');
+    this.ring.className = 'touch-ring';
     this.knob = document.createElement('div');
-    this.knob.className = 'joystick-knob';
-    this.base.appendChild(this.knob);
-    parent.appendChild(this.base);
+    this.knob.className = 'touch-knob';
+    overlayParent.append(this.ring, this.knob);
 
-    this.base.addEventListener('pointerdown', (e) => {
+    surface.addEventListener('pointerdown', (e) => {
+      this.pointers.add(e.pointerId);
+      if (this.pointers.size > 1) {
+        // Deuxième doigt : on laisse la carte gérer le zoom.
+        this.release();
+        return;
+      }
       this.pointerId = e.pointerId;
-      this.base.setPointerCapture(e.pointerId);
-      this.onMove(e);
+      this.origin = { x: e.clientX, y: e.clientY };
+      this.place(this.ring, e.clientX, e.clientY);
+      this.place(this.knob, e.clientX, e.clientY);
+      this.ring.classList.add('show');
+      this.knob.classList.add('show');
     });
-    this.base.addEventListener('pointermove', (e) => {
-      if (e.pointerId === this.pointerId) this.onMove(e);
+    window.addEventListener('pointermove', (e) => {
+      if (e.pointerId !== this.pointerId) return;
+      let dx = (e.clientX - this.origin.x) / this.radius;
+      let dy = (e.clientY - this.origin.y) / this.radius;
+      const len = Math.hypot(dx, dy);
+      if (len > 1) {
+        dx /= len;
+        dy /= len;
+      }
+      // Petite zone morte pour ne pas bouger sur un simple tapotement.
+      this.touch = len < 0.12 ? { x: 0, y: 0 } : { x: dx, y: -dy };
+      this.place(this.knob, this.origin.x + dx * this.radius, this.origin.y + dy * this.radius);
+      this.update();
     });
     const end = (e: PointerEvent) => {
-      if (e.pointerId !== this.pointerId) return;
-      this.pointerId = null;
-      this.touch = { x: 0, y: 0 };
-      this.knob.style.transform = 'translate(-50%, -50%)';
-      this.update();
+      this.pointers.delete(e.pointerId);
+      if (e.pointerId === this.pointerId) this.release();
     };
-    this.base.addEventListener('pointerup', end);
-    this.base.addEventListener('pointercancel', end);
+    window.addEventListener('pointerup', end);
+    window.addEventListener('pointercancel', end);
 
     window.addEventListener('keydown', (e) => {
       this.keys.add(e.key.toLowerCase());
@@ -42,25 +67,22 @@ export class Joystick {
       this.keys.delete(e.key.toLowerCase());
       this.update();
     });
+    window.addEventListener('blur', () => {
+      this.keys.clear();
+      this.release();
+    });
   }
 
-  setVisible(visible: boolean): void {
-    this.base.style.display = visible ? 'block' : 'none';
-  }
-
-  private onMove(e: PointerEvent): void {
-    const r = this.base.getBoundingClientRect();
-    const radius = r.width / 2;
-    let dx = (e.clientX - (r.left + radius)) / radius;
-    let dy = (e.clientY - (r.top + radius)) / radius;
-    const len = Math.hypot(dx, dy);
-    if (len > 1) {
-      dx /= len;
-      dy /= len;
-    }
-    this.touch = { x: dx, y: -dy };
-    this.knob.style.transform = `translate(calc(-50% + ${dx * radius * 0.6}px), calc(-50% + ${dy * radius * 0.6}px))`;
+  private release(): void {
+    this.pointerId = null;
+    this.touch = { x: 0, y: 0 };
+    this.ring.classList.remove('show');
+    this.knob.classList.remove('show');
     this.update();
+  }
+
+  private place(el: HTMLElement, x: number, y: number): void {
+    el.style.transform = `translate(${x}px, ${y}px) translate(-50%, -50%)`;
   }
 
   private update(): void {

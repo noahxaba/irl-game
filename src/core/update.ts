@@ -28,7 +28,12 @@ export async function checkForUpdate(): Promise<boolean> {
 /** Vérifie au lancement, quand on revient sur l'onglet, et toutes les 30 secondes. */
 export function watchForUpdates(): void {
   // Nettoie les anciennes adresses du type ?v=... pour garder le lien d'origine.
-  if (location.search) history.replaceState(null, '', location.pathname);
+  const params = new URLSearchParams(location.search);
+  if (params.has('v')) {
+    params.delete('v');
+    const q = params.toString();
+    history.replaceState(null, '', location.pathname + (q ? `?${q}` : ''));
+  }
   void checkForUpdate();
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') void checkForUpdate();

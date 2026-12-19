@@ -12,6 +12,8 @@ import { BUILD_ID, watchForUpdates } from './core/update';
 import { Joystick } from './input/joystick';
 import { Player } from './input/location';
 import { AvatarLayer } from './map/avatarLayer';
+import { GltfCharacter } from './characters/rig';
+import { HERO_MODEL } from './characters/roster';
 import { FollowCamera } from './map/camera';
 import { sunsetCityStyle } from './map/style';
 import { StoryEngine } from './story/storyEngine';
@@ -26,8 +28,8 @@ const savedStart = Player.lastPosition();
 const start = savedStart ?? DEFAULT_START;
 
 const hud = new Hud(document.getElementById('hud')!);
-// Règle d'or : le joystick est toujours affiché.
-const joystick = new Joystick(hud.root);
+// Règle d'or : joystick toujours actif. Il est invisible : on touche n'importe où sur la carte.
+const joystick = new Joystick(document.getElementById('map')!, hud.root);
 const player = new Player(start, joystick);
 
 const map = new maplibregl.Map({
@@ -115,7 +117,7 @@ hud.actionBtn.addEventListener('click', async () => {
   await hud.screen('Missions', lines, ['Fermer']);
 });
 hud.menuBtn.addEventListener('click', async () => {
-  const c = await hud.screen('Menu', [`Prototype v0.3 · build ${BUILD_ID}`], ['Reprendre', 'Me téléporter à ma position (GPS)', 'Recommencer l’histoire']);
+  const c = await hud.screen('Menu', [`Prototype v0.4 · build ${BUILD_ID}`], ['Reprendre', 'Me téléporter à ma position (GPS)', 'Recommencer l’histoire']);
   if (c === 1) await teleportToGps();
   if (c === 2) {
     resetSave();
@@ -136,6 +138,27 @@ async function teleportToGps(): Promise<boolean> {
   return true;
 }
 
+/**
+ * Charge le modèle 3D détaillé du héros s'il existe (public/models/hero.glb).
+ * Pour tester un autre modèle sans le publier : ajoute ?model=<adresse du .glb> au lien.
+ */
+const modelOverride = new URLSearchParams(location.search).get('model');
+async function loadHeroModel(): Promise<void> {
+  const url = modelOverride ?? HERO_MODEL.url;
+  try {
+    if (!modelOverride) {
+      const head = await fetch(url, { method: 'HEAD', cache: 'no-store' });
+      if (!head.ok) return; // pas encore de modèle : on garde le personnage provisoire
+    }
+    const rig = await GltfCharacter.load(url, HERO_MODEL.options);
+    avatar.setRig(rig);
+    console.info('[IRL] Modèle chargé, animations :', rig.availableClips.join(', '));
+  } catch (err) {
+    console.warn('[IRL] Modèle 3D non chargé, personnage provisoire conservé.', err);
+    if (modelOverride) hud.toast('Le modèle 3D n’a pas pu être chargé.', 5000);
+  }
+}
+
 // --- Boucle de jeu -------------------------------------------------------
 let last = performance.now();
 function tick(now: number): void {
@@ -146,7 +169,7 @@ function tick(now: number): void {
   joystickActive = pushing;
   if (!paused) player.update(dt, joystickFrame);
   const moving = player.speed > 0.3;
-  avatar.setPose(player.position, player.heading, moving, dt);
+  avatar.setPose(player.position, player.heading, player.speed, dt);
   camera.update(dt, player);
   if (moving && !paused) story.check(player.position);
   if (objectiveTarget) {
@@ -159,6 +182,7 @@ function tick(now: number): void {
 // --- Démarrage -----------------------------------------------------------
 map.on('load', async () => {
   map.addLayer(avatar);
+  void loadHeroModel();
   requestAnimationFrame(tick);
   const actions = ['Me téléporter où je suis (GPS)', savedStart ? 'Reprendre où j’étais' : 'Partir de Paris'];
   const choice = await hud.screen(

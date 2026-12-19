@@ -51,13 +51,14 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #f3c6d3; col
 .action-btn:active { transform: translateX(-50%) translateY(2px); }
 .action-icon { color: #fff; font-size: 32px; text-shadow: 0 2px 0 var(--violet-deep); }
 
-/* Joystick (mode simulation) */
-.joystick { position: absolute; left: 18px; bottom: calc(118px + env(safe-area-inset-bottom)); width: 120px; height: 120px;
-  border-radius: 50%; background: rgba(255, 246, 240, 0.4); border: 3px solid rgba(42, 22, 64, 0.6); touch-action: none; }
-.joystick-knob { position: absolute; left: 50%; top: 50%; width: 52px; height: 52px; border-radius: 50%;
-  background: var(--hot); border: 3px solid var(--violet-deep); transform: translate(-50%, -50%); pointer-events: none; }
+/* Joystick invisible : repère discret, seulement pendant le toucher */
+.touch-ring, .touch-knob { position: fixed; left: 0; top: 0; border-radius: 50%; pointer-events: none !important;
+  opacity: 0; transition: opacity 0.15s; z-index: 5; }
+.touch-ring { width: 120px; height: 120px; border: 2px solid rgba(255, 255, 255, 0.5); }
+.touch-knob { width: 44px; height: 44px; background: rgba(255, 255, 255, 0.35); }
+.touch-ring.show, .touch-knob.show { opacity: 1; }
 
-.toast { position: absolute; left: 50%; bottom: calc(250px + env(safe-area-inset-bottom)); transform: translateX(-50%);
+.toast { position: absolute; left: 50%; bottom: calc(120px + env(safe-area-inset-bottom)); transform: translateX(-50%);
   background: var(--violet-deep); color: #fff; border-radius: 12px; padding: 10px 16px; max-width: 90%; font-size: 14px; opacity: 0;
   transition: opacity 0.3s; pointer-events: none !important; text-align: center; }
 .toast.show { opacity: 1; }
