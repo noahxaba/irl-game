@@ -1,0 +1,107 @@
+type DialogueLine = { speaker: string; text: string };
+
+const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string) => {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text) e.textContent = text;
+  return e;
+};
+
+/** Interface par-dessus la carte : objectif, boutons, dialogues, messages. */
+export class Hud {
+  readonly root: HTMLElement;
+  private readonly objective = el('div', 'objective');
+  private readonly objectiveTitle = el('div', 'objective-title');
+  private readonly objectiveDist = el('div', 'objective-dist');
+  private readonly compass = el('div', 'compass', '▲');
+  readonly modeBtn = el('button', 'btn mode-btn');
+  readonly recenterBtn = el('button', 'btn', '◎');
+  readonly menuBtn = el('button', 'btn', '☰');
+  private readonly toastBox = el('div', 'toast');
+  private toastTimer = 0;
+
+  constructor(root: HTMLElement) {
+    this.root = root;
+    const info = el('div', 'objective-info');
+    info.append(this.objectiveTitle, this.objectiveDist);
+    this.objective.append(this.compass, info);
+    this.objective.style.display = 'none';
+
+    const buttons = el('div', 'buttons');
+    buttons.append(this.modeBtn, this.recenterBtn, this.menuBtn);
+    root.append(this.objective, buttons, this.toastBox);
+  }
+
+  setMode(mode: 'gps' | 'sim'): void {
+    this.modeBtn.textContent = mode === 'gps' ? '📡 GPS' : '🕹️ Simu';
+  }
+
+  setObjective(title: string | null): void {
+    this.objective.style.display = title ? 'flex' : 'none';
+    if (title) this.objectiveTitle.textContent = title;
+  }
+
+  /** relativeBearing : direction de l'objectif par rapport au haut de l'écran. */
+  updateObjective(distance: number, relativeBearing: number): void {
+    this.objectiveDist.textContent = distance < 1000 ? `${Math.round(distance)} m` : `${(distance / 1000).toFixed(1)} km`;
+    this.compass.style.transform = `rotate(${relativeBearing}deg)`;
+  }
+
+  toast(msg: string, ms = 3500): void {
+    this.toastBox.textContent = msg;
+    this.toastBox.classList.add('show');
+    clearTimeout(this.toastTimer);
+    this.toastTimer = window.setTimeout(() => this.toastBox.classList.remove('show'), ms);
+  }
+
+  /** Affiche une suite de répliques, une par appui. */
+  dialogue(lines: DialogueLine[], title?: string): Promise<void> {
+    return new Promise((resolve) => {
+      const overlay = el('div', 'overlay dialogue');
+      const card = el('div', 'card');
+      const heading = el('div', 'card-kicker', title ?? '');
+      const speaker = el('div', 'speaker');
+      const text = el('p', 'line');
+      const next = el('button', 'btn primary', 'Suivant');
+      card.append(heading, speaker, text, next);
+      overlay.append(card);
+      this.root.append(overlay);
+      let i = 0;
+      const show = () => {
+        speaker.textContent = lines[i].speaker;
+        text.textContent = lines[i].text;
+        next.textContent = i === lines.length - 1 ? 'Continuer' : 'Suivant';
+      };
+      next.addEventListener('click', () => {
+        i += 1;
+        if (i >= lines.length) {
+          overlay.remove();
+          resolve();
+        } else show();
+      });
+      show();
+    });
+  }
+
+  /** Écran simple avec un titre, un texte et des boutons. Renvoie l'index choisi. */
+  screen(title: string, body: string[], actions: string[]): Promise<number> {
+    return new Promise((resolve) => {
+      const overlay = el('div', 'overlay');
+      const card = el('div', 'card');
+      card.append(el('h1', 'title', title));
+      for (const p of body) card.append(el('p', 'body', p));
+      const row = el('div', 'actions');
+      actions.forEach((label, idx) => {
+        const b = el('button', idx === 0 ? 'btn primary' : 'btn', label);
+        b.addEventListener('click', () => {
+          overlay.remove();
+          resolve(idx);
+        });
+        row.append(b);
+      });
+      card.append(row);
+      overlay.append(card);
+      this.root.append(overlay);
+    });
+  }
+}
