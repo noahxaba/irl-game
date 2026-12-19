@@ -215,7 +215,6 @@ export class CityDecorLayer implements CustomLayerInterface {
     const footprints: Footprint[] = [];
     const seenB = new Set<string>();
     for (const f of q('building')) {
-      if (f.properties?.hide_3d) continue;
       const polys = f.geometry.type === 'Polygon' ? [f.geometry.coordinates] : f.geometry.type === 'MultiPolygon' ? f.geometry.coordinates : [];
       const height = Math.max(3, Number(f.properties?.render_height ?? 10));
       const base = Math.min(height - 1, Number(f.properties?.render_min_height ?? 0));
