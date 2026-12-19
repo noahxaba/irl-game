@@ -1,9 +1,12 @@
-# Fiche personnage : le héros
+# Fiche personnage : Ray Duval (allié)
+
+> Décision de Noah (19/12/2026) : le héros du mode histoire est **le personnage créé par le joueur**.
+> Ray devient un allié de l'histoire : c'est lui qui recommande le joueur à Vex. Sa fiche sert pour son modèle 3D (personnage non jouable).
 
 ## Identité
 - **Nom :** Rayan « Ray » Duval
 - **Âge :** 27 ans
-- **Rôle :** personnage jouable du mode histoire
+- **Rôle :** allié du joueur dans le mode histoire (personnage non jouable)
 - **Histoire :** ancien coursier de nuit, il connaît chaque raccourci de la ville. Criblé de dettes, il accepte un premier « colis » pour Vex, et met le doigt dans un réseau qui le dépasse.
 - **Caractère :** calme, débrouillard, ironique ; loyal envers les siens, méfiant envers tous les autres.
 
@@ -60,4 +63,4 @@ Puis générer la **vue de dos** et la **vue de profil** en remplaçant `front v
    - `Walking` (marche) avec l'option **In Place**
    - `Running` (course) avec l'option **In Place**
    - `Pistol Idle` ou `Pistol Aim` (visée)
-3. Envoyer tous les fichiers à Claude dans le fil du projet : il les assemble en `public/models/hero.glb`.
+3. Envoyer tous les fichiers à Claude dans le fil du projet : il les assemble en `public/models/ray.glb`.

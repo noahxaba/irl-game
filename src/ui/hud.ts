@@ -1,4 +1,5 @@
-import { heroPortraitSvg } from './portrait';
+import type { Appearance } from '../characters/appearance';
+import { portraitSvg } from './portrait';
 
 type DialogueLine = { speaker: string; text: string };
 
@@ -19,6 +20,9 @@ export class Hud {
   readonly menuBtn = el('button', 'btn round', '☰');
   readonly actionBtn = el('button', 'action-btn');
   private readonly toastBox = el('div', 'toast');
+  private readonly portrait = el('div', 'portrait');
+  private readonly playerName = el('div', 'player-name', 'Nouveau');
+  readonly bottomBar = el('div', 'bottom-bar');
   private toastTimer = 0;
 
   constructor(root: HTMLElement) {
@@ -29,12 +33,11 @@ export class Hud {
     this.objective.style.display = 'none';
 
     // Barre du bas : portrait + niveau, bouton d'action, menu.
-    const bottom = el('div', 'bottom-bar');
+    const bottom = this.bottomBar;
     const profile = el('div', 'profile');
-    const portrait = el('div', 'portrait');
-    portrait.innerHTML = heroPortraitSvg;
+    const portrait = this.portrait;
     const level = el('div', 'level', '1');
-    const name = el('div', 'player-name', 'Nouveau');
+    const name = this.playerName;
     const xp = el('div', 'xp');
     xp.append(el('div', 'xp-fill'));
     profile.append(portrait, level, name, xp);
@@ -43,6 +46,12 @@ export class Hud {
     bottom.append(profile, this.actionBtn, this.menuBtn);
 
     root.append(this.objective, bottom, this.toastBox);
+  }
+
+  /** Met à jour le portrait et le nom affichés en bas à gauche. */
+  setProfile(a: Appearance): void {
+    this.portrait.innerHTML = portraitSvg(a);
+    this.playerName.textContent = a.name || 'Nouveau';
   }
 
   setObjective(title: string | null): void {

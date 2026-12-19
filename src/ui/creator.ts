@@ -1,0 +1,152 @@
+import {
+  BEARDS, CLOTH_COLORS, HAIR_COLORS, HAIR_STYLES, SKIN_TONES, randomAppearance,
+  type Appearance,
+} from '../characters/appearance';
+
+const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string) => {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text) e.textContent = text;
+  return e;
+};
+
+/**
+ * Écran de création du personnage. Le personnage est visible en direct sur la carte,
+ * au-dessus du panneau. onChange est appelé à chaque modification.
+ */
+export function openCreator(
+  root: HTMLElement,
+  initial: Appearance,
+  onChange: (a: Appearance) => void,
+  firstTime: boolean,
+): Promise<Appearance> {
+  return new Promise((resolve) => {
+    let a: Appearance = { ...initial };
+    const overlay = el('div', 'creator');
+    const panel = el('div', 'creator-panel');
+    overlay.append(panel);
+    root.append(overlay);
+
+    const tabs = el('div', 'creator-tabs');
+    const body = el('div', 'creator-body');
+    const footer = el('div', 'creator-footer');
+    panel.append(el('div', 'creator-title', firstTime ? 'Crée ton personnage' : 'Mon personnage'), tabs, body, footer);
+
+    const set = <K extends keyof Appearance>(k: K, v: Appearance[K]) => {
+      a = { ...a, [k]: v };
+      onChange(a);
+    };
+
+    const row = (label: string, ...content: HTMLElement[]) => {
+      const r = el('div', 'creator-row');
+      r.append(el('div', 'creator-label', label), ...content);
+      return r;
+    };
+    const swatches = (colors: string[], key: 'skin' | 'hairColor' | 'jacketColor' | 'topColor' | 'pantsColor' | 'shoesColor') => {
+      const wrap = el('div', 'swatches');
+      for (const c of colors) {
+        const b = el('button', 'swatch');
+        b.style.background = c;
+        b.setAttribute('aria-label', c);
+        if (a[key] === c) b.classList.add('on');
+        b.addEventListener('click', () => {
+          set(key, c);
+          wrap.querySelectorAll('.swatch').forEach((x) => x.classList.remove('on'));
+          b.classList.add('on');
+        });
+        wrap.append(b);
+      }
+      return wrap;
+    };
+    const chips = <T extends string>(options: { id: T; label: string }[], get: () => T, put: (v: T) => void) => {
+      const wrap = el('div', 'chips');
+      for (const o of options) {
+        const b = el('button', 'chip', o.label);
+        if (get() === o.id) b.classList.add('on');
+        b.addEventListener('click', () => {
+          put(o.id);
+          wrap.querySelectorAll('.chip').forEach((x) => x.classList.remove('on'));
+          b.classList.add('on');
+        });
+        wrap.append(b);
+      }
+      return wrap;
+    };
+    const slider = (key: 'build' | 'shoulders' | 'hips' | 'height', min: number, max: number, step: number) => {
+      const s = el('input', 'slider') as HTMLInputElement;
+      s.type = 'range';
+      s.min = String(min);
+      s.max = String(max);
+      s.step = String(step);
+      s.value = String(a[key]);
+      s.addEventListener('input', () => set(key, Number(s.value)));
+      return s;
+    };
+
+    const pages: Record<string, () => HTMLElement[]> = {
+      Identité: () => {
+        const name = el('input', 'name-input') as HTMLInputElement;
+        name.placeholder = 'Ton nom de joueur';
+        name.maxLength = 16;
+        name.value = a.name;
+        name.addEventListener('input', () => set('name', name.value.trim()));
+        const rnd = el('button', 'btn small', '🎲 Aléatoire');
+        rnd.addEventListener('click', () => {
+          a = randomAppearance(a.name);
+          onChange(a);
+          show('Identité');
+        });
+        return [row('Nom', name), row('Peau', swatches(SKIN_TONES, 'skin')), row('Inspiration', rnd)];
+      },
+      Cheveux: () => [
+        row('Coiffure', chips(HAIR_STYLES, () => a.hairStyle, (v) => set('hairStyle', v))),
+        row('Couleur', swatches(HAIR_COLORS, 'hairColor')),
+        row('Barbe', chips(BEARDS, () => a.beard, (v) => set('beard', v))),
+      ],
+      Corps: () => [
+        row('Taille', slider('height', 1.55, 1.98, 0.01)),
+        row('Corpulence', slider('build', 0, 1, 0.01)),
+        row('Épaules', slider('shoulders', -1, 1, 0.01)),
+        row('Hanches', slider('hips', -1, 1, 0.01)),
+      ],
+      Tenue: () => [
+        row(
+          'Veste',
+          chips(
+            [
+              { id: 'oui', label: 'Avec' },
+              { id: 'non', label: 'Sans' },
+            ],
+            () => (a.jacket ? 'oui' : 'non'),
+            (v) => set('jacket', v === 'oui'),
+          ),
+        ),
+        row('Couleur veste', swatches(CLOTH_COLORS, 'jacketColor')),
+        row('Haut', swatches(CLOTH_COLORS, 'topColor')),
+        row('Pantalon', swatches(CLOTH_COLORS, 'pantsColor')),
+        row('Chaussures', swatches(CLOTH_COLORS, 'shoesColor')),
+      ],
+    };
+
+    const tabButtons: Record<string, HTMLButtonElement> = {};
+    const show = (name: string) => {
+      body.replaceChildren(...pages[name]());
+      Object.entries(tabButtons).forEach(([n, b]) => b.classList.toggle('on', n === name));
+    };
+    for (const name of Object.keys(pages)) {
+      const b = el('button', 'tab', name);
+      b.addEventListener('click', () => show(name));
+      tabButtons[name] = b;
+      tabs.append(b);
+    }
+    show('Identité');
+
+    const done = el('button', 'btn primary', firstTime ? 'C’est moi, on y va' : 'Valider');
+    done.addEventListener('click', () => {
+      if (!a.name) a = { ...a, name: 'Inconnu' };
+      overlay.remove();
+      resolve(a);
+    });
+    footer.append(done);
+  });
+}

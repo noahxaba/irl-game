@@ -12,7 +12,9 @@ import { BUILD_ID, watchForUpdates } from './core/update';
 import { Joystick } from './input/joystick';
 import { Player } from './input/location';
 import { AvatarLayer } from './map/avatarLayer';
-import { GltfCharacter } from './characters/rig';
+import { GltfCharacter, ProceduralCharacter } from './characters/rig';
+import { DEFAULT_APPEARANCE, loadAppearance, saveAppearance, type Appearance } from './characters/appearance';
+import { openCreator } from './ui/creator';
 import { HERO_MODEL } from './characters/roster';
 import { FollowCamera } from './map/camera';
 import { sunsetCityStyle } from './map/style';
@@ -52,6 +54,30 @@ const map = new maplibregl.Map({
 const camera = new FollowCamera(map);
 
 const avatar = new AvatarLayer(player.position);
+let appearance: Appearance = loadAppearance() ?? DEFAULT_APPEARANCE;
+let usingGltf = false;
+let previewSpin = false;
+function applyAppearance(a: Appearance): void {
+  if (!usingGltf) avatar.setRig(new ProceduralCharacter(a));
+  hud.setProfile(a);
+}
+applyAppearance(appearance);
+
+/** Ouvre l'écran de création (au premier lancement, ou depuis le menu). */
+async function editCharacter(firstTime: boolean): Promise<void> {
+  paused = true;
+  previewSpin = true;
+  camera.focusZoom = 20.4;
+  hud.bottomBar.style.visibility = 'hidden';
+  const before = appearance;
+  appearance = await openCreator(hud.root, appearance, applyAppearance, firstTime);
+  if (appearance !== before) saveAppearance(appearance);
+  applyAppearance(appearance);
+  camera.focusZoom = null;
+  previewSpin = false;
+  hud.bottomBar.style.visibility = '';
+  paused = false;
+}
 let objectiveMarker: maplibregl.Marker | null = null;
 let objectiveTarget: LngLat | null = null;
 let paused = true;
@@ -79,7 +105,8 @@ const story = new StoryEngine(async (e) => {
       objectiveMarker = null;
       if (navigator.vibrate) navigator.vibrate(150);
       paused = true;
-      await hud.dialogue(e.step.dialogue, e.step.title);
+      const fill = (t: string) => t.replaceAll('{joueur}', appearance.name || 'toi');
+      await hud.dialogue(e.step.dialogue.map((l) => ({ speaker: fill(l.speaker), text: fill(l.text) })), e.step.title);
       paused = false;
       story.advance();
       break;
@@ -117,9 +144,10 @@ hud.actionBtn.addEventListener('click', async () => {
   await hud.screen('Missions', lines, ['Fermer']);
 });
 hud.menuBtn.addEventListener('click', async () => {
-  const c = await hud.screen('Menu', [`Prototype v0.4 · build ${BUILD_ID}`], ['Reprendre', 'Me téléporter à ma position (GPS)', 'Recommencer l’histoire']);
-  if (c === 1) await teleportToGps();
-  if (c === 2) {
+  const c = await hud.screen('Menu', [`Prototype v0.5 · build ${BUILD_ID}`], ['Reprendre', 'Mon personnage', 'Me téléporter à ma position (GPS)', 'Recommencer l’histoire']);
+  if (c === 1) await editCharacter(false);
+  if (c === 2) await teleportToGps();
+  if (c === 3) {
     resetSave();
     location.reload();
   }
@@ -152,6 +180,7 @@ async function loadHeroModel(): Promise<void> {
     }
     const toon = new URLSearchParams(location.search).get('toon') !== '0';
     const rig = await GltfCharacter.load(url, { ...HERO_MODEL.options, illustrated: HERO_MODEL.options.illustrated && toon });
+    usingGltf = true;
     avatar.setRig(rig);
     console.info('[IRL] Modèle chargé, animations :', rig.availableClips.join(', '));
   } catch (err) {
@@ -169,6 +198,7 @@ function tick(now: number): void {
   if (pushing && !joystickActive) joystickFrame = camera.bearing;
   joystickActive = pushing;
   if (!paused) player.update(dt, joystickFrame);
+  if (previewSpin) player.heading = (player.heading + dt * 40) % 360;
   const moving = player.speed > 0.3;
   avatar.setPose(player.position, player.heading, player.speed, dt);
   camera.update(dt, player);
@@ -194,6 +224,7 @@ map.on('load', async () => {
     actions,
   );
   const teleported = choice === 0 && (await teleportToGps());
+  if (!loadAppearance()) await editCharacter(true);
   paused = false;
   if (story.started && !teleported) story.resume();
   else await startChapter();

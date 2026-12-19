@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
+import { DEFAULT_APPEARANCE, type Appearance } from './appearance';
 
 /** Un personnage affichable : un objet 3D (1 unité = 1 m, regarde vers +z) et son animation. */
 export interface CharacterRig {
@@ -35,44 +36,134 @@ function outlineMaterial(thickness: number): THREE.MeshBasicMaterial {
 }
 
 // ---------------------------------------------------------------------------
-// Personnage provisoire, construit en code.
+// Personnage provisoire, construit en code à partir de l'apparence du joueur.
 // ---------------------------------------------------------------------------
 export class ProceduralCharacter implements CharacterRig {
   readonly object = new THREE.Group();
   private readonly body = new THREE.Group();
+  private readonly legs: THREE.Group[] = [];
+  private readonly arms: THREE.Group[] = [];
   private walk = 0;
 
-  constructor() {
+  constructor(a: Appearance = DEFAULT_APPEARANCE, withRing = true) {
     const ramp = toonRamp();
-    const outline = outlineMaterial(0.02);
-    const toon = (color: number) => new THREE.MeshToonMaterial({ color, gradientMap: ramp });
-    const skin = toon(0xd99a6c), hair = toon(0x2b1b2e), jacket = toon(0x1fb5a8);
-    const tee = toon(0xfff4ea), pants = toon(0x2d2a5a), shoes = toon(0xff8a3d);
-    const part = (geo: THREE.BufferGeometry, m: THREE.Material, x: number, y: number, z = 0) => {
+    const outline = outlineMaterial(0.018);
+    const toon = (color: string) => new THREE.MeshToonMaterial({ color: new THREE.Color(color), gradientMap: ramp });
+    const skin = toon(a.skin), hair = toon(a.hairColor), top = toon(a.topColor);
+    const jacket = toon(a.jacketColor), pants = toon(a.pantsColor), shoes = toon(a.shoesColor);
+    const add = (parent: THREE.Object3D, geo: THREE.BufferGeometry, m: THREE.Material, x: number, y: number, z = 0) => {
       const mesh = new THREE.Mesh(geo, m);
       mesh.position.set(x, y, z);
       mesh.add(new THREE.Mesh(geo, outline));
-      this.body.add(mesh);
+      parent.add(mesh);
+      return mesh;
     };
-    const box = (w: number, h: number, d: number) => new THREE.BoxGeometry(w, h, d);
-    part(box(0.2, 0.12, 0.32), shoes, -0.12, 0.06, 0.04);
-    part(box(0.2, 0.12, 0.32), shoes, 0.12, 0.06, 0.04);
-    part(box(0.19, 0.78, 0.21), pants, -0.12, 0.5);
-    part(box(0.19, 0.78, 0.21), pants, 0.12, 0.5);
-    part(box(0.5, 0.62, 0.26), tee, 0, 1.2);
-    part(box(0.2, 0.64, 0.3), jacket, -0.2, 1.21);
-    part(box(0.2, 0.64, 0.3), jacket, 0.2, 1.21);
-    part(box(0.15, 0.6, 0.17), jacket, -0.37, 1.2);
-    part(box(0.15, 0.6, 0.17), jacket, 0.37, 1.2);
-    part(new THREE.SphereGeometry(0.19, 16, 12), skin, 0, 1.74);
-    part(new THREE.SphereGeometry(0.2, 16, 12, 0, Math.PI * 2, 0, Math.PI / 2), hair, 0, 1.78, -0.02);
-    this.object.add(this.body, groundRing());
+    const cap = (r: number, len: number) => new THREE.CapsuleGeometry(r, len, 4, 10);
+
+    const k = 0.85 + a.build * 0.35; // épaisseur générale
+    const sh = 0.2 + a.shoulders * 0.035 + a.build * 0.03; // demi-largeur d'épaules
+    const hp = 0.11 + a.hips * 0.03 + a.build * 0.015; // écart des hanches
+
+    // Jambes (pivot à la hanche, pour l'animation de marche).
+    for (const side of [-1, 1]) {
+      const leg = new THREE.Group();
+      leg.position.set(side * hp, 0.92, 0);
+      add(leg, cap(0.085 * k, 0.62), pants, 0, -0.42);
+      add(leg, new THREE.BoxGeometry(0.15 * k, 0.1, 0.28), shoes, 0, -0.86, 0.05);
+      this.body.add(leg);
+      this.legs.push(leg);
+    }
+    // Bassin et torse.
+    add(this.body, new THREE.BoxGeometry((hp + 0.1) * 2, 0.2, 0.22 * k), pants, 0, 0.95);
+    const torso = new THREE.CylinderGeometry(sh, hp + 0.07, 0.56, 12);
+    torso.scale(1, 1, 0.62 * k);
+    add(this.body, torso, top, 0, 1.31);
+    if (a.jacket) {
+      const j = new THREE.CylinderGeometry(sh + 0.035, hp + 0.1, 0.6, 12, 1, true, Math.PI * 0.12, Math.PI * 1.76);
+      j.scale(1, 1, 0.68 * k);
+      add(this.body, j, jacket, 0, 1.31);
+    }
+    // Bras (pivot à l'épaule).
+    for (const side of [-1, 1]) {
+      const arm = new THREE.Group();
+      arm.position.set(side * (sh + 0.06), 1.54, 0);
+      add(arm, cap(0.06 * k, 0.5), a.jacket ? jacket : skin, 0, -0.3);
+      add(arm, new THREE.SphereGeometry(0.055, 10, 8), skin, 0, -0.62);
+      this.body.add(arm);
+      this.arms.push(arm);
+    }
+    // Tête.
+    add(this.body, cap(0.05, 0.08), skin, 0, 1.64);
+    const head = new THREE.Group();
+    head.position.set(0, 1.79, 0);
+    const skull = new THREE.SphereGeometry(0.135, 18, 14);
+    skull.scale(0.92, 1.1, 1);
+    add(head, skull, skin, 0, 0);
+    addHair(head, a, hair, add);
+    if (a.beard !== 'aucune') {
+      const beard = new THREE.SphereGeometry(0.128, 16, 10, 0, Math.PI * 2, Math.PI * 0.55, Math.PI * 0.35);
+      const m = a.beard === 'pleine' ? hair : new THREE.MeshToonMaterial({ color: new THREE.Color(a.hairColor), gradientMap: ramp, transparent: true, opacity: 0.55 });
+      const b = new THREE.Mesh(beard, m);
+      b.scale.set(0.96, 1.12, 1.03);
+      head.add(b);
+    }
+    // Yeux (petits points sombres), pour donner une direction au regard.
+    for (const side of [-1, 1]) {
+      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.016, 8, 6), new THREE.MeshBasicMaterial({ color: 0x2a1640 }));
+      eye.position.set(side * 0.045, 0.02, 0.122);
+      head.add(eye);
+    }
+    this.body.add(head);
+
+    this.body.scale.setScalar(a.height / 1.8);
+    this.object.add(this.body);
+    if (withRing) this.object.add(groundRing());
   }
 
   update(dt: number, speed: number): void {
-    this.walk = speed > 0.3 ? this.walk + dt * (4 + speed * 0.6) : 0;
-    this.body.position.y = Math.abs(Math.sin(this.walk * 2)) * 0.08;
-    this.body.rotation.x = Math.min(0.25, speed * 0.015); // se penche en courant
+    const moving = speed > 0.3;
+    this.walk = moving ? this.walk + dt * (5 + speed * 0.55) : this.walk * 0.85;
+    const swing = moving ? Math.sin(this.walk) * Math.min(0.9, 0.35 + speed * 0.05) : 0;
+    this.legs[0].rotation.x = swing;
+    this.legs[1].rotation.x = -swing;
+    this.arms[0].rotation.x = -swing * 0.8;
+    this.arms[1].rotation.x = swing * 0.8;
+    this.body.position.y = moving ? Math.abs(Math.cos(this.walk)) * 0.05 : 0;
+    this.body.rotation.x = Math.min(0.22, speed * 0.014); // se penche en courant
+  }
+}
+
+type AddFn = (parent: THREE.Object3D, geo: THREE.BufferGeometry, m: THREE.Material, x: number, y: number, z?: number) => THREE.Mesh;
+
+function addHair(head: THREE.Group, a: Appearance, hair: THREE.Material, add: AddFn): void {
+  const dome = (r: number, cut = 0.5) => new THREE.SphereGeometry(r, 18, 12, 0, Math.PI * 2, 0, Math.PI * cut);
+  switch (a.hairStyle) {
+    case 'rase':
+      add(head, dome(0.14, 0.42), hair, 0, 0.015, -0.005).scale.set(0.93, 1.1, 1.01);
+      break;
+    case 'court':
+      add(head, dome(0.148, 0.45), hair, 0, 0.03, -0.01).scale.set(0.95, 1.05, 1.02);
+      break;
+    case 'boucles':
+      add(head, dome(0.15, 0.45), hair, 0, 0.03, -0.01).scale.set(0.95, 1.05, 1.02);
+      for (let i = 0; i < 9; i++) {
+        const t = (i / 9) * Math.PI * 2;
+        add(head, new THREE.SphereGeometry(0.045, 8, 6), hair, Math.cos(t) * 0.07, 0.13, Math.sin(t) * 0.07 - 0.01);
+      }
+      break;
+    case 'afro':
+      add(head, new THREE.SphereGeometry(0.21, 16, 12), hair, 0, 0.09, -0.04);
+      break;
+    case 'queue': {
+      add(head, dome(0.148, 0.5), hair, 0, 0.02, -0.01).scale.set(0.95, 1.08, 1.02);
+      const tail = add(head, new THREE.CapsuleGeometry(0.045, 0.2, 4, 8), hair, 0, -0.02, -0.17);
+      tail.rotation.x = 0.5;
+      break;
+    }
+    case 'long':
+      add(head, dome(0.15, 0.55), hair, 0, 0.02, -0.01).scale.set(0.97, 1.08, 1.04);
+      add(head, new THREE.BoxGeometry(0.28, 0.34, 0.08), hair, 0, -0.14, -0.09);
+      break;
   }
 }
 

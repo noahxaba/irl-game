@@ -34,7 +34,7 @@ export const chapters: Chapter[] = [
         offset: { east: 150, north: 220 },
         radius: 20,
         dialogue: [
-          { speaker: 'Vex', text: "Te voilà. On m'a dit que tu savais te faire discret." },
+          { speaker: 'Vex', text: "Te voilà, {joueur}. Ray m'a dit que tu savais te faire discret." },
           { speaker: 'Vex', text: "Un colis attend au point de dépôt. Récupère-le sans attirer l'attention." },
         ],
       },
@@ -43,7 +43,7 @@ export const chapters: Chapter[] = [
         title: 'Récupérer le colis',
         offset: { east: -260, north: 420 },
         radius: 20,
-        dialogue: [{ speaker: 'Toi', text: "C'est bon, je l'ai. Maintenant, on dégage." }],
+        dialogue: [{ speaker: '{joueur}', text: "C'est bon, je l'ai. Maintenant, on dégage." }],
       },
       {
         id: 'deliver',

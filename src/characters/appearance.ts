@@ -1,0 +1,98 @@
+/**
+ * Apparence du personnage du joueur.
+ * Ces réglages pilotent aujourd'hui le personnage provisoire, et demain
+ * le corps de base détaillé (réglages de visage / corps du modèle GLB).
+ */
+export type HairStyle = 'rase' | 'court' | 'boucles' | 'afro' | 'queue' | 'long';
+export type Beard = 'aucune' | 'legere' | 'pleine';
+
+export type Appearance = {
+  name: string;
+  skin: string;
+  hairStyle: HairStyle;
+  hairColor: string;
+  beard: Beard;
+  /** 0 = fin, 1 = costaud */
+  build: number;
+  /** Largeur d'épaules et de hanches, -1..1 */
+  shoulders: number;
+  hips: number;
+  /** Taille en mètres */
+  height: number;
+  jacket: boolean;
+  jacketColor: string;
+  topColor: string;
+  pantsColor: string;
+  shoesColor: string;
+};
+
+export const SKIN_TONES = ['#f3d2bf', '#e8b896', '#d99a6c', '#c98558', '#a5673f', '#7d4a2c', '#5a3420'];
+export const HAIR_COLORS = ['#141014', '#2b1b2e', '#5a3a22', '#8a5a2b', '#d6a85b', '#e9e0d0', '#ff6fa3', '#7a4fc2'];
+export const CLOTH_COLORS = ['#1fb5a8', '#fff4ea', '#2d2a5a', '#ff8a3d', '#f58fb0', '#7a4fc2', '#1b1b22', '#e6463c', '#ffd27a', '#6b8f4e'];
+
+export const HAIR_STYLES: { id: HairStyle; label: string }[] = [
+  { id: 'rase', label: 'Rasé' },
+  { id: 'court', label: 'Court' },
+  { id: 'boucles', label: 'Bouclé' },
+  { id: 'afro', label: 'Afro' },
+  { id: 'queue', label: 'Queue' },
+  { id: 'long', label: 'Long' },
+];
+export const BEARDS: { id: Beard; label: string }[] = [
+  { id: 'aucune', label: 'Aucune' },
+  { id: 'legere', label: 'Légère' },
+  { id: 'pleine', label: 'Pleine' },
+];
+
+export const DEFAULT_APPEARANCE: Appearance = {
+  name: '',
+  skin: '#c98558',
+  hairStyle: 'boucles',
+  hairColor: '#141014',
+  beard: 'legere',
+  build: 0.45,
+  shoulders: 0.2,
+  hips: 0,
+  height: 1.78,
+  jacket: true,
+  jacketColor: '#1fb5a8',
+  topColor: '#fff4ea',
+  pantsColor: '#2d2a5a',
+  shoesColor: '#ff8a3d',
+};
+
+const KEY = 'irl.appearance.v1';
+
+export function loadAppearance(): Appearance | null {
+  try {
+    const raw = localStorage.getItem(KEY);
+    return raw ? { ...DEFAULT_APPEARANCE, ...JSON.parse(raw) } : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveAppearance(a: Appearance): void {
+  localStorage.setItem(KEY, JSON.stringify(a));
+}
+
+/** Tire une apparence au hasard (bouton « Aléatoire »). */
+export function randomAppearance(name = ''): Appearance {
+  const pick = <T>(arr: readonly T[]) => arr[Math.floor(Math.random() * arr.length)];
+  return {
+    name,
+    skin: pick(SKIN_TONES),
+    hairStyle: pick(HAIR_STYLES).id,
+    hairColor: pick(HAIR_COLORS.slice(0, 6)),
+    beard: pick(BEARDS).id,
+    build: Math.random(),
+    shoulders: Math.random() * 2 - 1,
+    hips: Math.random() * 2 - 1,
+    height: 1.6 + Math.random() * 0.32,
+    jacket: Math.random() > 0.3,
+    jacketColor: pick(CLOTH_COLORS),
+    topColor: pick(CLOTH_COLORS),
+    pantsColor: pick(CLOTH_COLORS),
+    shoesColor: pick(CLOTH_COLORS),
+  };
+}

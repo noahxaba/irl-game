@@ -89,3 +89,23 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #f3c6d3; col
 
 .maplibregl-ctrl-attrib { font-size: 10px; }
 .maplibregl-ctrl-bottom-right { bottom: calc(96px + env(safe-area-inset-bottom)); }
+
+/* Création du personnage */
+.creator { position: absolute; inset: 0; z-index: 12; display: flex; align-items: flex-end; pointer-events: none; }
+.creator-panel { pointer-events: auto; width: 100%; max-height: 56%; display: flex; flex-direction: column; gap: 8px;
+  background: var(--card); border-top: 3px solid var(--violet-deep); border-radius: 22px 22px 0 0;
+  padding: 14px 16px calc(14px + env(safe-area-inset-bottom)); box-shadow: 0 -4px 0 var(--violet-deep); }
+.creator-title { font-family: var(--display); font-size: 30px; letter-spacing: 0.04em; line-height: 1; }
+.creator-tabs { display: flex; gap: 6px; overflow-x: auto; }
+.tab, .chip { font: inherit; font-weight: 700; font-size: 14px; color: var(--ink); background: #fff; border: 2px solid var(--violet-deep);
+  border-radius: 999px; padding: 6px 12px; cursor: pointer; white-space: nowrap; }
+.tab.on, .chip.on { background: var(--hot); color: #fff; }
+.creator-body { overflow-y: auto; display: flex; flex-direction: column; gap: 12px; padding: 4px 2px; }
+.creator-row { display: flex; flex-direction: column; gap: 6px; }
+.creator-label { font-size: 12px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); font-weight: 700; }
+.swatches, .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.swatch { width: 34px; height: 34px; border-radius: 50%; border: 2px solid var(--violet-deep); cursor: pointer; padding: 0; }
+.swatch.on { box-shadow: 0 0 0 3px #fff, 0 0 0 5px var(--violet-deep); }
+.slider { width: 100%; accent-color: #ff6fa3; height: 28px; }
+.name-input { font: inherit; font-size: 17px; padding: 10px 12px; border: 2px solid var(--violet-deep); border-radius: 12px; background: #fff; color: var(--ink); }
+.creator-footer { display: flex; flex-direction: column; }

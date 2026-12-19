@@ -20,6 +20,8 @@ export class FollowCamera {
   private speedOffset = 0;
   private pitch = 60;
   private applying = false;
+  /** Zoom imposé (écran de création du personnage), sinon null. */
+  focusZoom: number | null = null;
 
   constructor(private readonly map: MlMap) {
     // Le personnage est placé légèrement sous le centre, pour voir devant lui.
@@ -46,6 +48,13 @@ export class FollowCamera {
     this.speedOffset += (0.6 * speedFrac - this.speedOffset) * Math.min(1, dt * 2);
     this.pitch += (60 + 6 * speedFrac - this.pitch) * Math.min(1, dt * 2);
 
+    if (this.focusZoom !== null) {
+      // Gros plan fixe sur le personnage (création du personnage).
+      this.applying = true;
+      this.map.jumpTo({ center: [player.position.lng, player.position.lat], bearing: this.bearing, zoom: this.focusZoom, pitch: 70 });
+      this.applying = false;
+      return;
+    }
     const lead = 0.35; // secondes d'anticipation devant le personnage
     const c = offsetMeters(player.position, player.velocity.east * lead, player.velocity.north * lead);
     this.applying = true;
