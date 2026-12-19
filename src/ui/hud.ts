@@ -1,3 +1,5 @@
+import { heroPortraitSvg } from './portrait';
+
 type DialogueLine = { speaker: string; text: string };
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string) => {
@@ -14,9 +16,10 @@ export class Hud {
   private readonly objectiveTitle = el('div', 'objective-title');
   private readonly objectiveDist = el('div', 'objective-dist');
   private readonly compass = el('div', 'compass', '▲');
-  readonly modeBtn = el('button', 'btn mode-btn');
-  readonly recenterBtn = el('button', 'btn', '◎');
-  readonly menuBtn = el('button', 'btn', '☰');
+  readonly modeBtn = el('button', 'btn small mode-btn');
+  readonly recenterBtn = el('button', 'btn small', '◎');
+  readonly menuBtn = el('button', 'btn round', '☰');
+  readonly actionBtn = el('button', 'action-btn');
   private readonly toastBox = el('div', 'toast');
   private toastTimer = 0;
 
@@ -27,9 +30,24 @@ export class Hud {
     this.objective.append(this.compass, info);
     this.objective.style.display = 'none';
 
-    const buttons = el('div', 'buttons');
-    buttons.append(this.modeBtn, this.recenterBtn, this.menuBtn);
-    root.append(this.objective, buttons, this.toastBox);
+    const topButtons = el('div', 'buttons');
+    topButtons.append(this.modeBtn, this.recenterBtn);
+
+    // Barre du bas : portrait + niveau, bouton d'action, menu.
+    const bottom = el('div', 'bottom-bar');
+    const profile = el('div', 'profile');
+    const portrait = el('div', 'portrait');
+    portrait.innerHTML = heroPortraitSvg;
+    const level = el('div', 'level', '1');
+    const name = el('div', 'player-name', 'Nouveau');
+    const xp = el('div', 'xp');
+    xp.append(el('div', 'xp-fill'));
+    profile.append(portrait, level, name, xp);
+    this.actionBtn.setAttribute('aria-label', 'Missions');
+    this.actionBtn.append(el('span', 'action-icon', '✦'));
+    bottom.append(profile, this.actionBtn, this.menuBtn);
+
+    root.append(this.objective, topButtons, bottom, this.toastBox);
   }
 
   setMode(mode: 'gps' | 'sim'): void {
@@ -88,7 +106,7 @@ export class Hud {
     return new Promise((resolve) => {
       const overlay = el('div', 'overlay');
       const card = el('div', 'card');
-      card.append(el('h1', 'title', title));
+      card.append(el('h1', title === 'IRL' ? 'title logo' : 'title', title));
       for (const p of body) card.append(el('p', 'body', p));
       const row = el('div', 'actions');
       actions.forEach((label, idx) => {

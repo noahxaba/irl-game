@@ -2,13 +2,16 @@ import * as maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 // Le worker de MapLibre est un fichier séparé : on le fait empaqueter par Vite.
 import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
+import '@fontsource/bebas-neue/400.css';
+import '@fontsource/outfit/400.css';
+import '@fontsource/outfit/700.css';
 import './style.css';
 import { bearingDeg, distanceMeters, type LngLat } from './core/geo';
 import { resetSave } from './core/save';
 import { Joystick } from './input/joystick';
 import { PlayerLocation } from './input/location';
 import { AvatarLayer } from './map/avatarLayer';
-import { nightCityStyle } from './map/style';
+import { sunsetCityStyle } from './map/style';
 import { StoryEngine } from './story/storyEngine';
 import { Hud } from './ui/hud';
 
@@ -24,11 +27,11 @@ player.setErrorHandler((m) => hud.toast(m, 6000));
 
 const map = new maplibregl.Map({
   container: 'map',
-  style: nightCityStyle,
+  style: sunsetCityStyle,
   center: [FALLBACK_START.lng, FALLBACK_START.lat],
-  zoom: 18,
-  pitch: 60,
-  maxPitch: 75,
+  zoom: 18.3,
+  pitch: 62,
+  maxPitch: 78,
   attributionControl: { compact: true },
 });
 
@@ -88,7 +91,7 @@ hud.modeBtn.addEventListener('click', () => {
 });
 hud.recenterBtn.addEventListener('click', () => {
   followCamera = true;
-  map.easeTo({ center: [player.position.lng, player.position.lat], zoom: 18, pitch: 60 });
+  map.easeTo({ center: [player.position.lng, player.position.lat], zoom: 18.3, pitch: 62 });
 });
 hud.menuBtn.addEventListener('click', async () => {
   const c = await hud.screen('Menu', ['Prototype · v0.1'], ['Reprendre', 'Recommencer l’histoire']);
@@ -98,6 +101,13 @@ hud.menuBtn.addEventListener('click', async () => {
   }
 });
 map.on('dragstart', () => (followCamera = false));
+hud.actionBtn.addEventListener('click', async () => {
+  const chapter = story.chapter;
+  const target = story.currentTarget();
+  const lines = [chapter ? chapter.title : 'Aucune mission'];
+  if (target) lines.push(`Objectif à ${Math.round(distanceMeters(player.position, target))} m. Suis la flèche en haut de l’écran.`);
+  await hud.screen('Missions', lines, ['Fermer']);
+});
 
 // --- Boucle de jeu -------------------------------------------------------
 let last = performance.now();

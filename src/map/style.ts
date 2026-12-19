@@ -1,13 +1,43 @@
 import type { StyleSpecification } from 'maplibre-gl';
 
 /**
- * Style de carte maison, ambiance "ville de nuit".
+ * Palette "coucher de soleil" : la direction artistique du jeu.
+ * Centralisée ici pour pouvoir l'ajuster ou la faire varier selon l'heure plus tard.
+ */
+export const palette = {
+  ground: '#f3c6d3',
+  landuse: '#ecb6cc',
+  park: '#c9a7e0',
+  water: '#7b8ee8',
+  roadMinor: '#fff1e6',
+  roadMajor: '#ffd6a8',
+  roadEdge: '#d98bb0',
+  buildingLow: '#f6b38f',
+  buildingMid: '#e48fb0',
+  buildingHigh: '#9b7fd4',
+  label: '#6b3f8c',
+  skyTop: '#a77ad6',
+  horizon: '#ffb38a',
+  fog: '#f7a6c0',
+};
+
+/**
+ * Style de carte maison, ambiance "ville au coucher du soleil".
  * Données : OpenStreetMap via OpenFreeMap (gratuit, sans clé, schéma OpenMapTiles).
  * Garder l'attribution OSM visible : c'est une obligation de la licence.
  */
-export const nightCityStyle: StyleSpecification = {
+export const sunsetCityStyle: StyleSpecification = {
   version: 8,
   glyphs: 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf',
+  sky: {
+    'sky-color': palette.skyTop,
+    'horizon-color': palette.horizon,
+    'fog-color': palette.fog,
+    'sky-horizon-blend': 0.6,
+    'horizon-fog-blend': 0.7,
+    'fog-ground-blend': 0.4,
+  },
+  light: { anchor: 'map', color: '#ffd9c2', intensity: 0.45, position: [1.3, 250, 35] },
   sources: {
     osm: {
       type: 'vector',
@@ -17,37 +47,32 @@ export const nightCityStyle: StyleSpecification = {
     },
   },
   layers: [
-    { id: 'background', type: 'background', paint: { 'background-color': '#0b0f17' } },
+    { id: 'background', type: 'background', paint: { 'background-color': palette.ground } },
+    { id: 'landuse', type: 'fill', source: 'osm', 'source-layer': 'landuse', paint: { 'fill-color': palette.landuse } },
+    { id: 'park', type: 'fill', source: 'osm', 'source-layer': 'park', paint: { 'fill-color': palette.park } },
+    { id: 'water', type: 'fill', source: 'osm', 'source-layer': 'water', paint: { 'fill-color': palette.water } },
     {
-      id: 'landuse',
-      type: 'fill',
+      id: 'roads-edge',
+      type: 'line',
       source: 'osm',
-      'source-layer': 'landuse',
-      paint: { 'fill-color': '#111827' },
-    },
-    {
-      id: 'park',
-      type: 'fill',
-      source: 'osm',
-      'source-layer': 'park',
-      paint: { 'fill-color': '#0f2a1f', 'fill-opacity': 0.9 },
-    },
-    {
-      id: 'water',
-      type: 'fill',
-      source: 'osm',
-      'source-layer': 'water',
-      paint: { 'fill-color': '#0a2540' },
+      'source-layer': 'transportation',
+      filter: ['in', ['get', 'class'], ['literal', ['minor', 'service', 'primary', 'secondary', 'tertiary', 'trunk', 'motorway']]],
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: {
+        'line-color': palette.roadEdge,
+        'line-width': ['interpolate', ['exponential', 2], ['zoom'], 13, 2, 20, 52],
+      },
     },
     {
       id: 'roads-minor',
       type: 'line',
       source: 'osm',
       'source-layer': 'transportation',
-      filter: ['in', ['get', 'class'], ['literal', ['minor', 'service', 'path', 'track']]],
+      filter: ['in', ['get', 'class'], ['literal', ['minor', 'service']]],
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
       paint: {
-        'line-color': '#1f2937',
-        'line-width': ['interpolate', ['exponential', 2], ['zoom'], 14, 1, 20, 18],
+        'line-color': palette.roadMinor,
+        'line-width': ['interpolate', ['exponential', 2], ['zoom'], 13, 1, 20, 36],
       },
     },
     {
@@ -58,21 +83,17 @@ export const nightCityStyle: StyleSpecification = {
       filter: ['in', ['get', 'class'], ['literal', ['primary', 'secondary', 'tertiary', 'trunk', 'motorway']]],
       layout: { 'line-cap': 'round', 'line-join': 'round' },
       paint: {
-        'line-color': '#374151',
-        'line-width': ['interpolate', ['exponential', 2], ['zoom'], 12, 2, 20, 40],
+        'line-color': palette.roadMajor,
+        'line-width': ['interpolate', ['exponential', 2], ['zoom'], 13, 1.5, 20, 46],
       },
     },
     {
-      id: 'road-glow',
+      id: 'paths',
       type: 'line',
       source: 'osm',
       'source-layer': 'transportation',
-      filter: ['in', ['get', 'class'], ['literal', ['primary', 'secondary', 'trunk', 'motorway']]],
-      paint: {
-        'line-color': '#f59e0b',
-        'line-opacity': 0.35,
-        'line-width': ['interpolate', ['exponential', 2], ['zoom'], 12, 0.5, 20, 3],
-      },
+      filter: ['in', ['get', 'class'], ['literal', ['path', 'track']]],
+      paint: { 'line-color': '#fff7f0', 'line-dasharray': [2, 1.5], 'line-width': 2 },
     },
     {
       id: 'buildings-3d',
@@ -83,13 +104,14 @@ export const nightCityStyle: StyleSpecification = {
       paint: {
         'fill-extrusion-color': [
           'interpolate', ['linear'], ['coalesce', ['get', 'render_height'], 10],
-          0, '#1e293b',
-          30, '#273449',
-          80, '#3b4a66',
+          0, palette.buildingLow,
+          25, palette.buildingMid,
+          70, palette.buildingHigh,
         ],
         'fill-extrusion-height': ['coalesce', ['get', 'render_height'], 10],
         'fill-extrusion-base': ['coalesce', ['get', 'render_min_height'], 0],
-        'fill-extrusion-opacity': 0.92,
+        'fill-extrusion-opacity': 0.88,
+        'fill-extrusion-vertical-gradient': true,
       },
     },
     {
@@ -101,10 +123,11 @@ export const nightCityStyle: StyleSpecification = {
       layout: {
         'symbol-placement': 'line',
         'text-field': ['coalesce', ['get', 'name:fr'], ['get', 'name']],
-        'text-font': ['Noto Sans Regular'],
+        'text-font': ['Noto Sans Bold'],
         'text-size': 12,
+        'text-letter-spacing': 0.05,
       },
-      paint: { 'text-color': '#9ca3af', 'text-halo-color': '#0b0f17', 'text-halo-width': 1.5 },
+      paint: { 'text-color': palette.label, 'text-halo-color': '#fff1e6', 'text-halo-width': 1.5 },
     },
   ],
 };
