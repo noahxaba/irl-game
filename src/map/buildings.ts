@@ -1,25 +1,55 @@
 import * as THREE from 'three';
 import { toonRamp } from '../characters/rig';
-import { palette } from './style';
 
 /**
- * Immeubles 3D dessinés par le jeu (et non plus par la carte) : les fenêtres sont calculées
- * en mètres réels dans le shader, donc elles ne bougent plus et ne changent plus d'aspect au zoom.
- * Étages de 3,2 m, une fenêtre tous les 3,6 m, rez-de-chaussée en vitrines.
+ * Immeubles 3D dessinés par le jeu. Tout le détail (fenêtres, balcons, volets, vitrines, stores, contours encrés)
+ * est calculé dans le shader en mètres réels : rien ne bouge ni ne change d'aspect au zoom, et le détail
+ * s'estompe proprement au loin (pas de fourmillement).
+ *
+ * Styles de façade :
+ *  0 classique (balcons filants, toit mansardé), 1 tour de verre, 2 maison colorée à volets, 3 bureaux à bandeaux.
  */
 
-export type Footprint = { outer: Array<[number, number]>; holes: Array<Array<[number, number]>>; height: number; base: number; seed: number };
+export type Footprint = {
+  outer: Array<[number, number]>;
+  holes: Array<Array<[number, number]>>;
+  height: number;
+  base: number;
+  seed: number;
+};
 
-const FLOOR = 3.2;
-const BAY = 3.6;
+const WALLS = ['#f2a7c3', '#f6b8a8', '#e89ab8', '#d892d6', '#c59be0', '#f4c4b0', '#e7a1a1', '#b996dc', '#f0b3d0', '#ffc9a8', '#e3a6e0'];
+const GLASS_WALLS = ['#8e7fd8', '#a58ee0', '#7f6cc4', '#b68ad8'];
+const ROOFS = ['#b27aa8', '#a873c4', '#c38db8', '#9a76b8', '#bf8f9f'];
+const SLATE = '#6f5f93';
 
-function wallColor(h: number): THREE.Color {
-  const low = new THREE.Color(palette.buildingLow), mid = new THREE.Color(palette.buildingMid), high = new THREE.Color(palette.buildingHigh);
-  return h < 25 ? low.lerp(mid, h / 25) : mid.lerp(high, Math.min(1, (h - 25) / 45));
-}
-function roofColor(h: number): THREE.Color {
-  const low = new THREE.Color(palette.roofLow), mid = new THREE.Color(palette.roofMid), high = new THREE.Color(palette.roofHigh);
-  return h < 25 ? low.lerp(mid, h / 25) : mid.lerp(high, Math.min(1, (h - 25) / 45));
+export type Style = { style: number; floor: number; bay: number; awning: number; wall: THREE.Color; roof: THREE.Color; lit: number };
+
+const rnd = (seed: number, k: number) => {
+  const s = Math.sin(seed * 12.9898 + k * 78.233) * 43758.5453;
+  return s - Math.floor(s);
+};
+
+export function styleFor(b: Footprint): Style {
+  const r = (k: number) => rnd(b.seed, k);
+  const h = b.height;
+  let style: number;
+  if (h <= 8) style = r(1) < 0.65 ? 2 : 0;
+  else if (h <= 32) style = r(1) < 0.6 ? 0 : r(1) < 0.82 ? 2 : 3;
+  else style = r(1) < 0.6 ? 1 : 3;
+  const wallHex = style === 1 ? GLASS_WALLS[Math.floor(r(2) * GLASS_WALLS.length)] : WALLS[Math.floor(r(2) * WALLS.length)];
+  const wall = new THREE.Color(wallHex).offsetHSL((r(3) - 0.5) * 0.03, (r(4) - 0.5) * 0.08, (r(5) - 0.5) * 0.06);
+  const roof = new THREE.Color(style === 0 && h > 11 ? SLATE : ROOFS[Math.floor(r(6) * ROOFS.length)]).offsetHSL(0, 0, (r(7) - 0.5) * 0.06);
+  return {
+    style,
+    floor: style === 1 ? 3.6 : style === 3 ? 3.8 : 2.95 + r(8) * 0.45,
+    bay: style === 1 ? 2.2 : style === 3 ? 6 : 3.2 + r(9) * 0.9,
+    // Commerces au rez-de-chaussée (-1 = pas de commerce).
+    awning: h > 6 && r(10) < (style === 2 ? 0.45 : 0.8) ? Math.floor(r(11) * 4) : -1,
+    wall,
+    roof,
+    lit: 0.18 + r(12) * 0.3,
+  };
 }
 
 function inRing(p: Array<[number, number]>, x: number, z: number): boolean {
@@ -32,20 +62,29 @@ function inRing(p: Array<[number, number]>, x: number, z: number): boolean {
   return inside;
 }
 
+const clean = (r: Array<[number, number]>) => {
+  const ring = r.slice();
+  if (ring.length > 1 && ring[0][0] === ring[ring.length - 1][0] && ring[0][1] === ring[ring.length - 1][1]) ring.pop();
+  return ring;
+};
+
 export function buildingGeometry(list: Footprint[]): THREE.BufferGeometry {
-  const pos: number[] = [], nor: number[] = [], col: number[] = [], wall: number[] = [];
-  const push = (x: number, y: number, z: number, nx: number, ny: number, nz: number, c: THREE.Color, u: number, v: number, kind: number, top: number, seed: number) => {
-    pos.push(x, y, z);
-    nor.push(nx, ny, nz);
-    col.push(c.r, c.g, c.b);
-    wall.push(u, v, kind, top + seed * 1000);
-  };
+  const pos: number[] = [], nor: number[] = [], col: number[] = [], a1: number[] = [], a2: number[] = [], a3: number[] = [];
   for (const b of list) {
-    const wc = wallColor(b.height), rc = roofColor(b.height);
-    const rings = [b.outer, ...b.holes];
-    rings.forEach((ring0, ri) => {
-      const ring = ring0.slice();
-      if (ring.length > 1 && ring[0][0] === ring[ring.length - 1][0] && ring[0][1] === ring[ring.length - 1][1]) ring.pop();
+    const st = styleFor(b);
+    const top = b.height, y0 = b.base;
+    // aA : u (m, continu le long de la façade), t (m depuis le coin), longueur du mur, type (0 mur, 1 toit)
+    // aB : haut, bas, hauteur d'étage, largeur de travée ; aC : style, store, part de fenêtres allumées, graine
+    const v = (x: number, y: number, z: number, nx: number, ny: number, nz: number, c: THREE.Color, u: number, t: number, len: number, kind: number) => {
+      pos.push(x, y, z);
+      nor.push(nx, ny, nz);
+      col.push(c.r, c.g, c.b);
+      a1.push(u, t, len, kind);
+      a2.push(top, y0, st.floor, st.bay);
+      a3.push(st.style, st.awning, st.lit, b.seed % 1000);
+    };
+    [b.outer, ...b.holes].forEach((ring0, ri) => {
+      const ring = clean(ring0);
       if (ring.length < 3) return;
       let u = 0;
       for (let i = 0; i < ring.length; i++) {
@@ -57,110 +96,197 @@ export function buildingGeometry(list: Footprint[]): THREE.BufferGeometry {
         // La normale doit sortir du bâtiment : vers l'extérieur du contour, vers l'intérieur d'une cour.
         const inside = inRing(ring, (ax + bx) / 2 + nx * 0.05, (az + bz) / 2 + nz * 0.05);
         if (inside === (ri === 0)) { nx = -nx; nz = -nz; }
-        // Fenêtres centrées sur chaque façade.
-        const u0 = u + ((len % BAY) / 2) * -1;
-        const h = b.height, y0 = b.base;
-        const t = h;
-        push(ax, y0, az, nx, 0, nz, wc, u0, y0, 0, t, b.seed);
-        push(bx, y0, bz, nx, 0, nz, wc, u0 + len, y0, 0, t, b.seed);
-        push(bx, h, bz, nx, 0, nz, wc, u0 + len, h, 0, t, b.seed);
-        push(ax, y0, az, nx, 0, nz, wc, u0, y0, 0, t, b.seed);
-        push(bx, h, bz, nx, 0, nz, wc, u0 + len, h, 0, t, b.seed);
-        push(ax, h, az, nx, 0, nz, wc, u0, h, 0, t, b.seed);
-        u += Math.ceil(len / BAY) * BAY;
+        // Travées centrées sur chaque pan de mur.
+        const n = Math.max(1, Math.floor(len / st.bay));
+        const u0 = u - (len - n * st.bay) / 2;
+        const c = st.wall;
+        v(ax, y0, az, nx, 0, nz, c, u0, 0, len, 0);
+        v(bx, y0, bz, nx, 0, nz, c, u0 + len, len, len, 0);
+        v(bx, top, bz, nx, 0, nz, c, u0 + len, len, len, 0);
+        v(ax, y0, az, nx, 0, nz, c, u0, 0, len, 0);
+        v(bx, top, bz, nx, 0, nz, c, u0 + len, len, len, 0);
+        v(ax, top, az, nx, 0, nz, c, u0, 0, len, 0);
+        u += Math.ceil(len / st.bay + 1) * st.bay;
       }
     });
-    // Toit.
-    const outer = b.outer.map(([x, z]) => new THREE.Vector2(x, z));
-    if (outer.length > 3 && outer[0].equals(outer[outer.length - 1])) outer.pop();
-    const holes = b.holes.map((h) => {
-      const v = h.map(([x, z]) => new THREE.Vector2(x, z));
-      if (v.length > 3 && v[0].equals(v[v.length - 1])) v.pop();
-      return v;
-    });
+    const outer = clean(b.outer).map(([x, z]) => new THREE.Vector2(x, z));
+    const holes = b.holes.map((h) => clean(h).map(([x, z]) => new THREE.Vector2(x, z))).filter((h) => h.length >= 3);
     if (outer.length < 3) continue;
     const all = [...outer, ...holes.flat()];
-    for (const [a, c, d] of THREE.ShapeUtils.triangulateShape(outer, holes)) {
-      for (const i of [a, c, d]) push(all[i].x, b.height, all[i].y, 0, 1, 0, rc, 0, 0, 1, b.height, b.seed);
-    }
+    for (const tri of THREE.ShapeUtils.triangulateShape(outer, holes))
+      for (const i of tri) v(all[i].x, top, all[i].y, 0, 1, 0, st.roof, 0, 0, 0, 1);
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
   g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-  g.setAttribute('aWall', new THREE.Float32BufferAttribute(wall, 4));
-  // Les toits sont vus du dessus : on les rend des deux côtés pour ne pas dépendre du sens des triangles.
+  g.setAttribute('aA', new THREE.Float32BufferAttribute(a1, 4));
+  g.setAttribute('aB', new THREE.Float32BufferAttribute(a2, 4));
+  g.setAttribute('aC', new THREE.Float32BufferAttribute(a3, 4));
   return g;
 }
 
-/** Position du joueur et direction de la caméra (repère local, mètres) : sert à « couper » les immeubles qui le cachent. */
+/**
+ * Trou de visibilité autour du joueur : les surfaces situées entre la caméra et lui, près de lui à l'écran,
+ * sont effacées en douceur (bord tramé). Rien ne bouge tant qu'aucun immeuble ne le cache.
+ */
 export const buildingView = {
   uPlayer: { value: new THREE.Vector2() },
   uForward: { value: new THREE.Vector2(0, -1) },
+  uHolePx: { value: new THREE.Vector2(-9999, -9999) },
+  uHoleR: { value: 0 },
 };
+
+const FRAG_HEAD = /* glsl */ `
+varying vec4 vA; varying vec4 vB; varying vec4 vC; varying vec3 vPos;
+uniform vec2 uPlayer; uniform vec2 uForward; uniform vec2 uHolePx; uniform float uHoleR;
+vec3 winGlow = vec3(0.0);
+float hash12(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
+// Masque de rectangle anti-crénelé (bords adoucis d'un pixel).
+float box(vec2 f, vec2 lo, vec2 hi, vec2 w) {
+  vec2 a = smoothstep(lo - w, lo + w, f) * (1.0 - smoothstep(hi - w, hi + w, f));
+  return a.x * a.y;
+}
+float bayer4(vec2 p) {
+  vec2 q = mod(floor(p), 4.0);
+  float i = q.x + q.y * 4.0;
+  return fract(sin(i * 91.7) * 47.3) ;
+}
+const vec3 INK = vec3(0.165, 0.086, 0.25);
+vec3 awningColor(float i) {
+  if (i < 0.5) return vec3(0.94, 0.38, 0.5);
+  if (i < 1.5) return vec3(1.0, 0.62, 0.35);
+  if (i < 2.5) return vec3(0.55, 0.42, 0.85);
+  return vec3(1.0, 0.83, 0.42);
+}
+`;
+
+const FRAG_BODY = /* glsl */ `
+{
+  // --- Trou de visibilité autour du joueur ---
+  vec2 rel = vPos.xz - uPlayer;
+  if (dot(rel, uForward) < -1.5 && uHoleR > 0.0) {
+    float d = distance(gl_FragCoord.xy, uHolePx) / uHoleR;
+    if (d < 1.0 - 0.25 * bayer4(gl_FragCoord.xy)) discard;
+  }
+}
+if (vA.w < 0.5) {
+  float u = vA.x, t = vA.y, len = vA.z;
+  float top = vB.x, base = vB.y, fh = vB.z, bay = vB.w;
+  float style = vC.x, awn = vC.y, litRate = vC.z, seed = vC.w;
+  float y = vPos.y;
+  vec3 wall = diffuseColor.rgb;
+  vec3 col = wall;
+  float gh = awn >= 0.0 ? max(fh * 1.25, 3.6) : fh; // rez-de-chaussée plus haut s'il y a des commerces
+  bool groundZone = y - base < gh && base < 0.5;
+  float fy = groundZone ? (y - base) / gh : (y - base - gh) / fh;
+  vec2 cell = vec2(u / bay, fy);
+  vec2 f = fract(cell);
+  vec2 id = floor(cell);
+  vec2 w = fwidth(cell) * 0.9;
+  // Au loin, le détail se fond dans une teinte moyenne au lieu de fourmiller.
+  float detail = 1.0 - smoothstep(0.18, 0.45, max(w.x, w.y));
+  bool mansard = style < 0.5 && top - base > 11.0 && y > top - fh * 0.95;
+  float hi = hash12(id + seed * 1.37);
+  bool lit = hi < litRate;
+  vec3 glassDark = mix(vec3(0.36, 0.26, 0.6), vec3(0.7, 0.46, 0.78), clamp((y - base) / max(top - base, 1.0), 0.0, 1.0));
+  vec3 litCol = mix(vec3(1.0, 0.8, 0.5), vec3(1.0, 0.92, 0.72), fract(hi * 13.0));
+  vec3 avg = mix(wall, glassDark, 0.35);
+
+  if (groundZone && awn >= 0.0) {
+    // --- Commerces : vitrine éclairée, store rayé, socle sombre ---
+    float shop = box(f, vec2(0.07, 0.06), vec2(0.93, 0.6), w);
+    float door = step(0.82, fract(hi * 7.0));
+    vec3 shopCol = door > 0.5 ? vec3(0.32, 0.2, 0.42) : litCol;
+    col = mix(wall * 0.82, shopCol, shop);
+    winGlow += shopCol * 0.5 * shop * (1.0 - door);
+    float awnMask = smoothstep(0.6 - w.y, 0.6 + w.y, f.y) * (1.0 - smoothstep(0.8 - w.y, 0.8 + w.y, f.y));
+    float stripes = smoothstep(0.5 - w.x * 6.0, 0.5 + w.x * 6.0, fract(u * 0.9));
+    vec3 aw = mix(awningColor(awn), vec3(1.0, 0.95, 0.9), stripes * 0.85);
+    col = mix(col, aw, awnMask);
+    // Enseigne au-dessus du store.
+    col = mix(col, mix(wall, INK, 0.45), box(f, vec2(0.2, 0.84), vec2(0.8, 0.95), w) * 0.6);
+  } else if (mansard) {
+    // --- Toit mansardé en zinc avec lucarnes ---
+    col = vec3(0.44, 0.38, 0.6);
+    col *= 0.92 + 0.08 * smoothstep(0.45 - w.x * 4.0, 0.5, fract(u * 1.2));
+    float dormer = box(f, vec2(0.33, 0.2), vec2(0.67, 0.75), w);
+    col = mix(col, lit ? litCol : glassDark, dormer);
+    winGlow += lit ? litCol * 0.5 * dormer : vec3(0.0);
+  } else if (style < 0.5) {
+    // --- Classique : hautes fenêtres, balcons filants aux 2e et 5e étages, bandeaux ---
+    float win = box(f, vec2(0.3, 0.2), vec2(0.7, 0.86), w);
+    float frame = box(f, vec2(0.26, 0.16), vec2(0.74, 0.9), w);
+    col = mix(col, wall * 0.84, frame);
+    vec3 glass = lit ? litCol : glassDark;
+    float refl = smoothstep(0.08, 0.0, abs(f.x - 0.3 - (1.0 - f.y) * 0.5)) * (lit ? 0.0 : 0.35);
+    col = mix(col, mix(glass, vec3(1.0, 0.8, 0.9), refl), win);
+    winGlow += lit ? litCol * 0.55 * win : vec3(0.0);
+    float balcony = (abs(id.y - 1.0) < 0.5 || abs(id.y - 4.0) < 0.5) ? 1.0 : 0.0;
+    float rail = box(f, vec2(-0.1, 0.18), vec2(1.1, 0.34), w) * balcony;
+    float bars = 0.6 + 0.4 * smoothstep(0.4, 0.6, fract(u * 5.0));
+    col = mix(col, mix(INK, wall, 0.25) * bars, rail * 0.85);
+    col = mix(col, wall * 0.78, box(f, vec2(-0.1, -0.02), vec2(1.1, 0.05), w)); // bandeau
+    if (groundZone) col *= 0.93 + 0.07 * smoothstep(0.45, 0.55, fract(y / 0.55)); // pierre de taille
+  } else if (style < 1.5) {
+    // --- Tour de verre : mur-rideau, reflets du ciel ---
+    float win = box(f, vec2(0.04, 0.08), vec2(0.96, 0.96), w);
+    float sky = clamp((y - base) / max(top - base, 1.0), 0.0, 1.0);
+    vec3 glass = mix(vec3(0.42, 0.33, 0.72), vec3(0.98, 0.62, 0.72), sky * 0.8);
+    float band = smoothstep(0.0, 0.06, abs(fract((u + y * 0.7) * 0.035) - 0.5) - 0.38);
+    glass = mix(glass, vec3(1.0, 0.82, 0.86), band * 0.5);
+    if (lit) glass = mix(glass, litCol, 0.6);
+    col = mix(wall * 0.7, glass, win);
+    winGlow += lit ? litCol * 0.3 * win : vec3(0.0);
+  } else if (style < 2.5) {
+    // --- Maison colorée : petites fenêtres à volets ---
+    float win = box(f, vec2(0.35, 0.24), vec2(0.65, 0.8), w);
+    float shutters = box(f, vec2(0.22, 0.24), vec2(0.35, 0.8), w) + box(f, vec2(0.65, 0.24), vec2(0.78, 0.8), w);
+    vec3 shutterCol = mix(vec3(0.36, 0.23, 0.5), vec3(0.95, 0.55, 0.45), step(0.5, fract(seed * 0.173)));
+    shutterCol *= 0.88 + 0.12 * smoothstep(0.4, 0.6, fract(y * 7.0));
+    col = mix(col, shutterCol, shutters);
+    col = mix(col, lit ? litCol : glassDark, win);
+    winGlow += lit ? litCol * 0.55 * win : vec3(0.0);
+    col = mix(col, wall * 0.8, box(f, vec2(-0.1, -0.02), vec2(1.1, 0.04), w));
+  } else {
+    // --- Bureaux : bandeaux de fenêtres horizontaux ---
+    float win = box(f, vec2(-0.1, 0.3), vec2(1.1, 0.86), w);
+    float mullion = 1.0 - box(vec2(fract(u / 1.5), 0.5), vec2(0.04, 0.0), vec2(0.96, 1.0), vec2(fwidth(u / 1.5)));
+    vec3 glass = lit ? litCol : glassDark;
+    col = mix(col, mix(glass, wall * 0.6, mullion), win);
+    winGlow += lit ? litCol * 0.35 * win : vec3(0.0);
+  }
+  col = mix(avg, col, detail);
+  winGlow *= detail;
+  // Ombre douce au pied des murs.
+  col *= mix(0.72, 1.0, smoothstep(0.0, 3.0, y - base));
+  // Contours encrés : arêtes verticales et haut des murs, épaisseur constante à l'écran.
+  float dt = min(t, len - t);
+  float inkV = 1.0 - smoothstep(0.0, fwidth(dt) * 1.6, dt);
+  float dTop = top - y;
+  float inkT = 1.0 - smoothstep(0.0, fwidth(dTop) * 1.8, dTop);
+  col = mix(col, INK, max(inkV, inkT) * 0.85);
+  diffuseColor.rgb = col;
+} else {
+  // Toit : légère variation en grandes dalles, qui s'efface au loin.
+  vec2 c = vPos.xz / 3.0;
+  vec2 w = fwidth(c);
+  float detail = 1.0 - smoothstep(0.2, 0.5, max(w.x, w.y));
+  float tile = hash12(floor(c) + vC.w);
+  diffuseColor.rgb *= 1.0 + (tile - 0.5) * 0.08 * detail;
+}
+`;
 
 export function buildingMaterial(): THREE.MeshToonMaterial {
   const m = new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: toonRamp(), side: THREE.DoubleSide });
   m.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, buildingView);
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute vec4 aWall;\nvarying vec4 vWall;\nuniform vec2 uPlayer;\nuniform vec2 uForward;')
-      .replace('#include <begin_vertex>', `#include <begin_vertex>
-vWall = aWall;
-// Vue en coupe : les immeubles entre la caméra et le joueur sont rabotés au rez-de-chaussée, pour ne jamais le cacher.
-{
-  vec2 rel = position.xz - uPlayer;
-  float along = dot(rel, uForward);
-  float side = abs(dot(rel, vec2(-uForward.y, uForward.x)));
-  float cut = smoothstep(-2.0, -8.0, along) * (1.0 - smoothstep(30.0, 45.0, side)) * (1.0 - smoothstep(110.0, 140.0, -along));
-  transformed.y = mix(transformed.y, min(transformed.y, 2.6), cut);
-  if (aWall.z < 0.5) vWall.y = transformed.y;
-}`);
+      .replace('#include <common>', '#include <common>\nattribute vec4 aA; attribute vec4 aB; attribute vec4 aC;\nvarying vec4 vA; varying vec4 vB; varying vec4 vC; varying vec3 vPos;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvA = aA; vB = aB; vC = aC; vPos = position;');
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>
-varying vec4 vWall;
-float hash12(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
-vec3 winGlow = vec3(0.0);`)
-      .replace('#include <color_fragment>', `#include <color_fragment>
-if (vWall.z < 0.5) {
-  float top = mod(vWall.w, 1000.0);
-  float seed = floor(vWall.w / 1000.0);
-  vec2 cell = vec2(vWall.x / ${BAY.toFixed(1)}, vWall.y / ${FLOOR.toFixed(1)});
-  vec2 f = fract(cell);
-  vec2 id = floor(cell);
-  float ground = step(id.y, 0.5) * step(-0.5, id.y);
-  // Bandeau entre les étages.
-  if (f.y < 0.07 && vWall.y > 1.0) diffuseColor.rgb *= 0.8;
-  // Corniche sous le toit.
-  if (vWall.y > top - 0.6) diffuseColor.rgb *= 0.78;
-  bool fullFloor = vWall.y < top - 1.0 && (id.y + 1.0) * ${FLOOR.toFixed(1)} < top + 0.2;
-  vec2 lo = ground > 0.5 ? vec2(0.08, 0.06) : vec2(0.24, 0.28);
-  vec2 hi = ground > 0.5 ? vec2(0.92, 0.78) : vec2(0.76, 0.84);
-  if (fullFloor && top > 2.5) {
-    vec2 frameLo = lo - vec2(0.04, 0.05), frameHi = hi + vec2(0.04, 0.05);
-    if (all(greaterThan(f, frameLo)) && all(lessThan(f, frameHi))) diffuseColor.rgb *= 0.72;
-    if (all(greaterThan(f, lo)) && all(lessThan(f, hi))) {
-      float r = hash12(id + seed * 7.13);
-      if (ground > 0.5) {
-        // Vitrines : chaudes et lumineuses.
-        diffuseColor.rgb = mix(vec3(1.0, 0.78, 0.55), vec3(1.0, 0.9, 0.7), r);
-        winGlow = diffuseColor.rgb * 0.55;
-      } else if (r < 0.32) {
-        diffuseColor.rgb = mix(vec3(1.0, 0.82, 0.5), vec3(1.0, 0.9, 0.68), fract(r * 9.0));
-        winGlow = diffuseColor.rgb * 0.6;
-      } else {
-        // Vitre qui reflète le ciel du soir (violet vers rose).
-        vec2 w = (f - lo) / (hi - lo);
-        diffuseColor.rgb = mix(vec3(0.42, 0.3, 0.66), vec3(0.75, 0.5, 0.8), w.y);
-        if (abs(w.x - (1.0 - w.y)) < 0.18) diffuseColor.rgb = mix(diffuseColor.rgb, vec3(1.0, 0.75, 0.86), 0.5);
-      }
-      // Croisillon.
-      if (abs(((f.x - lo.x) / (hi.x - lo.x)) - 0.5) < 0.03 && ground < 0.5) diffuseColor.rgb *= 0.6;
-    }
-  }
-  // Ombre douce au pied des murs.
-  diffuseColor.rgb *= mix(0.75, 1.0, smoothstep(0.0, 2.5, vWall.y));
-}`)
+      .replace('#include <common>', `#include <common>\n${FRAG_HEAD}`)
+      .replace('#include <color_fragment>', `#include <color_fragment>\n${FRAG_BODY}`)
       // Normales déjà orientées vers l'extérieur : on ne les retourne pas selon la face vue.
       .replace('#include <normal_fragment_begin>', THREE.ShaderChunk.normal_fragment_begin.replace('gl_FrontFacing ? 1.0 : - 1.0', '1.0'))
       .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += winGlow;');

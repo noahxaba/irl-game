@@ -230,7 +230,7 @@ function tick(now: number): void {
 
 // --- Démarrage -----------------------------------------------------------
 map.on('load', async () => {
-  map.addLayer(decor, 'street-names');
+  map.addLayer(decor);
   map.addLayer(avatar);
   void loadHeroModel();
   requestAnimationFrame(tick);
