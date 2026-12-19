@@ -30,6 +30,14 @@ export class StoryEngine {
     this.announce();
   }
 
+  /** Déplace le chapitre en cours autour d'un nouveau point (après une téléportation). */
+  reanchor(anchor: LngLat): void {
+    if (!this.started) return;
+    this.save.anchor = anchor;
+    writeSave(this.save);
+    this.announce();
+  }
+
   /** Réaffiche l'objectif en cours (après un rechargement de page). */
   resume(): void {
     if (this.started) this.announce();

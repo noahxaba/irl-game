@@ -1,102 +1,82 @@
-import { type LngLat, offsetMeters, lerpLngLat, distanceMeters, bearingDeg } from '../core/geo';
+import { type LngLat, offsetMeters } from '../core/geo';
 import type { Joystick } from './joystick';
 
-export type LocationMode = 'gps' | 'free';
-
-/** Vitesse de course en déplacement libre (m/s). Joystick à fond = course, à moitié = marche. */
-const RUN_SPEED = 9;
+/** Vitesse max au joystick poussé à fond (m/s). */
+export const MAX_SPEED = 16;
+/** Temps pour atteindre la vitesse visée (s) : donne de l'inertie. */
+const ACCEL_TIME = 0.35;
+const LAST_POS_KEY = 'irl.lastPosition.v1';
 
 /**
- * Source unique de la position du joueur.
- * - mode "free" (par défaut) : la partie démarre à ta position réelle,
- *   puis tu te déplaces librement au joystick, sans avoir à marcher.
- * - mode "gps" : le personnage suit ta vraie position (option pour jouer en marchant).
+ * Position et déplacement du joueur.
+ * Tout le jeu se joue au joystick (déplacement libre). Le GPS ne sert qu'à
+ * se téléporter à sa vraie position au lancement.
  */
-export class PlayerLocation {
+export class Player {
   position: LngLat;
   /** Cap du personnage en degrés (0 = nord). */
   heading = 0;
-  mode: LocationMode = 'free';
-  accuracy: number | null = null;
-  private target: LngLat;
-  private watchId: number | null = null;
-  private onError?: (msg: string) => void;
+  /** Vitesse actuelle en m/s, vers l'est et le nord. */
+  readonly velocity = { east: 0, north: 0 };
+  private saveTimer = 0;
 
   constructor(start: LngLat, private readonly joystick: Joystick) {
     this.position = { ...start };
-    this.target = { ...start };
   }
 
-  setErrorHandler(fn: (msg: string) => void): void {
-    this.onError = fn;
+  get speed(): number {
+    return Math.hypot(this.velocity.east, this.velocity.north);
   }
 
-  setMode(mode: LocationMode): void {
-    this.mode = mode;
-    this.joystick.setVisible(mode === 'free');
-    if (mode === 'gps') this.startGps();
-    else this.stopGps();
-  }
-
-  /** Demande la position une fois (au démarrage) pour placer la caméra. */
-  locateOnce(): Promise<LngLat | null> {
+  /** Vraie position du téléphone, une seule fois. */
+  static locateOnce(): Promise<LngLat | null> {
     return new Promise((resolve) => {
       if (!('geolocation' in navigator)) return resolve(null);
       navigator.geolocation.getCurrentPosition(
         (p) => resolve({ lng: p.coords.longitude, lat: p.coords.latitude }),
         () => resolve(null),
-        { enableHighAccuracy: true, timeout: 8000 },
+        { enableHighAccuracy: true, timeout: 10000 },
       );
     });
   }
 
+  static lastPosition(): LngLat | null {
+    try {
+      const raw = localStorage.getItem(LAST_POS_KEY);
+      return raw ? (JSON.parse(raw) as LngLat) : null;
+    } catch {
+      return null;
+    }
+  }
+
   teleport(p: LngLat): void {
     this.position = { ...p };
-    this.target = { ...p };
+    this.velocity.east = this.velocity.north = 0;
+    localStorage.setItem(LAST_POS_KEY, JSON.stringify(p));
   }
 
-  /** Appelé à chaque image. dt en secondes. Renvoie true si le joueur bouge. */
-  update(dt: number): boolean {
-    if (this.mode === 'free') {
-      const { x, y } = this.joystick.value;
-      if (x === 0 && y === 0) return false;
-      this.position = offsetMeters(this.position, x * RUN_SPEED * dt, y * RUN_SPEED * dt);
-      this.target = this.position;
-      this.heading = ((Math.atan2(x, y) * 180) / Math.PI + 360) % 360;
-      return true;
-    }
-    const d = distanceMeters(this.position, this.target);
-    if (d < 0.05) return false;
-    if (d > 0.5) this.heading = bearingDeg(this.position, this.target);
-    // Lissage : évite que le personnage "saute" à chaque mise à jour GPS.
-    this.position = lerpLngLat(this.position, this.target, Math.min(1, dt * 3));
-    return true;
-  }
-
-  private startGps(): void {
-    if (this.watchId !== null) return;
-    if (!('geolocation' in navigator)) {
-      this.onError?.('Ce navigateur ne donne pas accès au GPS.');
+  /**
+   * Appelé à chaque image. Le joystick est relatif à la caméra :
+   * pousser vers le haut = avancer dans la direction où regarde la caméra.
+   */
+  update(dt: number, cameraBearingDeg: number): void {
+    const { x, y } = this.joystick.value;
+    const b = (cameraBearingDeg * Math.PI) / 180;
+    const wantEast = (x * Math.cos(b) + y * Math.sin(b)) * MAX_SPEED;
+    const wantNorth = (-x * Math.sin(b) + y * Math.cos(b)) * MAX_SPEED;
+    const k = Math.min(1, dt / ACCEL_TIME);
+    this.velocity.east += (wantEast - this.velocity.east) * k;
+    this.velocity.north += (wantNorth - this.velocity.north) * k;
+    if (this.speed < 0.05) {
+      this.velocity.east = this.velocity.north = 0;
       return;
     }
-    this.watchId = navigator.geolocation.watchPosition(
-      (p) => {
-        this.target = { lng: p.coords.longitude, lat: p.coords.latitude };
-        this.accuracy = p.coords.accuracy;
-      },
-      (err) => {
-        this.onError?.(
-          err.code === err.PERMISSION_DENIED
-            ? 'Accès au GPS refusé. Autorise la localisation pour ce site, ou reste en déplacement libre.'
-            : 'GPS indisponible pour le moment.',
-        );
-      },
-      { enableHighAccuracy: true, maximumAge: 1000, timeout: 15000 },
-    );
-  }
-
-  private stopGps(): void {
-    if (this.watchId !== null) navigator.geolocation.clearWatch(this.watchId);
-    this.watchId = null;
+    this.position = offsetMeters(this.position, this.velocity.east * dt, this.velocity.north * dt);
+    if (this.speed > 0.3) this.heading = ((Math.atan2(this.velocity.east, this.velocity.north) * 180) / Math.PI + 360) % 360;
+    this.saveTimer += dt;
+    if (this.saveTimer > 2) {
+      this.saveTimer = 0;
+      localStorage.setItem(LAST_POS_KEY, JSON.stringify(this.position));
+    }
   }
 }

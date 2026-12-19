@@ -9,36 +9,42 @@ import './style.css';
 import { bearingDeg, distanceMeters, type LngLat } from './core/geo';
 import { resetSave } from './core/save';
 import { Joystick } from './input/joystick';
-import { PlayerLocation } from './input/location';
+import { Player } from './input/location';
 import { AvatarLayer } from './map/avatarLayer';
+import { FollowCamera } from './map/camera';
 import { sunsetCityStyle } from './map/style';
 import { StoryEngine } from './story/storyEngine';
 import { Hud } from './ui/hud';
 
-/** Point de départ si le GPS n'est pas disponible : Paris, place de la République. */
-const FALLBACK_START: LngLat = { lng: 2.3637, lat: 48.8674 };
-
 maplibregl.setWorkerUrl(maplibreWorkerUrl);
 
+/** Point de départ par défaut : Paris, place de la République. */
+const DEFAULT_START: LngLat = { lng: 2.3637, lat: 48.8674 };
+const savedStart = Player.lastPosition();
+const start = savedStart ?? DEFAULT_START;
+
 const hud = new Hud(document.getElementById('hud')!);
+// Règle d'or : le joystick est toujours affiché.
 const joystick = new Joystick(hud.root);
-const player = new PlayerLocation(FALLBACK_START, joystick);
-player.setErrorHandler((m) => hud.toast(m, 6000));
+const player = new Player(start, joystick);
 
 const map = new maplibregl.Map({
   container: 'map',
   style: sunsetCityStyle,
-  center: [FALLBACK_START.lng, FALLBACK_START.lat],
-  zoom: 17.7,
-  pitch: 60,
+  center: [start.lng, start.lat],
+  zoom: 18,
+  pitch: 58,
   maxPitch: 78,
+  // Règle d'or : la caméra suit toujours le joueur, on ne déplace pas la carte au doigt.
+  interactive: false,
   attributionControl: { compact: true },
 });
+const camera = new FollowCamera(map);
 
 const avatar = new AvatarLayer(player.position);
-let followCamera = true;
 let objectiveMarker: maplibregl.Marker | null = null;
 let objectiveTarget: LngLat | null = null;
+let paused = true;
 
 const story = new StoryEngine(async (e) => {
   switch (e.type) {
@@ -55,7 +61,9 @@ const story = new StoryEngine(async (e) => {
       objectiveMarker?.remove();
       objectiveMarker = null;
       if (navigator.vibrate) navigator.vibrate(150);
+      paused = true;
       await hud.dialogue(e.step.dialogue, e.step.title);
+      paused = false;
       story.advance();
       break;
     }
@@ -77,30 +85,13 @@ const story = new StoryEngine(async (e) => {
 async function startChapter(): Promise<void> {
   const chapter = story.chapter;
   if (!chapter) return;
+  paused = true;
   await hud.screen(chapter.title, [chapter.intro], ['Commencer']);
+  paused = false;
   story.start(player.position);
 }
 
 // --- Boutons -------------------------------------------------------------
-hud.setMode(player.mode);
-joystick.setVisible(true);
-hud.modeBtn.addEventListener('click', () => {
-  player.setMode(player.mode === 'gps' ? 'free' : 'gps');
-  hud.setMode(player.mode);
-  hud.toast(player.mode === 'gps' ? 'Mode GPS : ton personnage suit ta vraie position.' : 'Déplacement libre : utilise le joystick.');
-});
-hud.recenterBtn.addEventListener('click', () => {
-  followCamera = true;
-  map.easeTo({ center: [player.position.lng, player.position.lat], zoom: 17.7, pitch: 60 });
-});
-hud.menuBtn.addEventListener('click', async () => {
-  const c = await hud.screen('Menu', ['Prototype · v0.1'], ['Reprendre', 'Recommencer l’histoire']);
-  if (c === 1) {
-    resetSave();
-    location.reload();
-  }
-});
-map.on('dragstart', () => (followCamera = false));
 hud.actionBtn.addEventListener('click', async () => {
   const chapter = story.chapter;
   const target = story.currentTarget();
@@ -108,22 +99,41 @@ hud.actionBtn.addEventListener('click', async () => {
   if (target) lines.push(`Objectif à ${Math.round(distanceMeters(player.position, target))} m. Suis la flèche en haut de l’écran.`);
   await hud.screen('Missions', lines, ['Fermer']);
 });
+hud.menuBtn.addEventListener('click', async () => {
+  const c = await hud.screen('Menu', ['Prototype · v0.3'], ['Reprendre', 'Me téléporter à ma position (GPS)', 'Recommencer l’histoire']);
+  if (c === 1) await teleportToGps();
+  if (c === 2) {
+    resetSave();
+    location.reload();
+  }
+});
+
+async function teleportToGps(): Promise<boolean> {
+  hud.toast('Recherche de ta position…', 10000);
+  const here = await Player.locateOnce();
+  if (!here) {
+    hud.toast('Position introuvable. Vérifie que la localisation est autorisée pour ce site.', 6000);
+    return false;
+  }
+  player.teleport(here);
+  story.reanchor(here);
+  hud.toast('Téléporté à ta position réelle.');
+  return true;
+}
 
 // --- Boucle de jeu -------------------------------------------------------
 let last = performance.now();
 function tick(now: number): void {
   const dt = Math.min(0.1, (now - last) / 1000);
   last = now;
-  const moving = player.update(dt);
+  if (!paused) player.update(dt, camera.bearing);
+  const moving = player.speed > 0.3;
   avatar.setPose(player.position, player.heading, moving, dt);
-  if (moving) {
-    if (followCamera) map.jumpTo({ center: [player.position.lng, player.position.lat] });
-    story.check(player.position);
-  }
+  camera.update(dt, player);
+  if (moving && !paused) story.check(player.position);
   if (objectiveTarget) {
     const d = distanceMeters(player.position, objectiveTarget);
-    const b = bearingDeg(player.position, objectiveTarget) - map.getBearing();
-    hud.updateObjective(d, b);
+    hud.updateObjective(d, bearingDeg(player.position, objectiveTarget) - camera.bearing);
   }
   requestAnimationFrame(tick);
 }
@@ -131,24 +141,17 @@ function tick(now: number): void {
 // --- Démarrage -----------------------------------------------------------
 map.on('load', async () => {
   map.addLayer(avatar);
+  requestAnimationFrame(tick);
+  const actions = ['Me téléporter où je suis (GPS)', savedStart ? 'Reprendre où j’étais' : 'Partir de Paris'];
   const choice = await hud.screen(
     'IRL',
     [
-      'Ta vraie ville devient le terrain de jeu. La partie démarre là où tu es, puis tu te déplaces librement sur la carte.',
-      '⚠️ Si tu passes en mode GPS pour jouer en marchant : regarde où tu vas, et ne joue jamais en conduisant.',
+      'Ta vraie ville devient le terrain de jeu. Choisis ton point de départ, puis déplace-toi librement au joystick.',
     ],
-    ['Jouer depuis ma position', 'Jouer à Paris'],
+    actions,
   );
-  if (choice === 0) {
-    const here = await player.locateOnce();
-    if (here) {
-      player.teleport(here);
-      map.jumpTo({ center: [here.lng, here.lat] });
-    } else {
-      hud.toast('Position introuvable : départ à Paris.', 5000);
-    }
-  }
-  requestAnimationFrame(tick);
-  if (story.started) story.resume();
+  const teleported = choice === 0 && (await teleportToGps());
+  paused = false;
+  if (story.started && !teleported) story.resume();
   else await startChapter();
 });

@@ -3,7 +3,7 @@
 Jeu mobile d'action urbaine en monde ouvert, joué sur la vraie carte autour de toi.
 Univers, personnages et noms 100 % originaux.
 
-**Statut :** prototype v0.2 du mode histoire (carte 3D au coucher du soleil, départ à ta position, déplacement libre, chapitre 1).
+**Statut :** prototype v0.3 du mode histoire (carte 3D au coucher du soleil, caméra dynamique, déplacement libre, téléportation GPS au lancement, chapitre 1).
 
 ## Lancer le jeu sur ton PC
 
@@ -31,9 +31,9 @@ Chaque push sur `main` publie automatiquement le jeu (GitHub Actions). L'adresse
 
 ## Contrôles
 
-- La partie démarre à ta position réelle, puis tu te déplaces **librement** sur la carte.
-- **🕹️ Libre** (par défaut) : joystick en bas à gauche (ou ZQSD / flèches au clavier).
-- **📡 GPS** (option) : le personnage suit ta vraie position, pour jouer en marchant.
+- **Règle d'or** : la caméra suit toujours le joueur et le joystick est toujours affiché (ou ZQSD / flèches au clavier).
+- Tout le jeu se joue en déplacement libre. Au lancement, tu choisis : te téléporter à ta vraie position (GPS) ou reprendre où tu étais.
+- **☰** permet aussi de se téléporter à sa position en cours de partie.
 - **✦** affiche la mission en cours.
 - **◎** recentre la caméra, **☰** ouvre le menu.
 

@@ -16,8 +16,6 @@ export class Hud {
   private readonly objectiveTitle = el('div', 'objective-title');
   private readonly objectiveDist = el('div', 'objective-dist');
   private readonly compass = el('div', 'compass', '▲');
-  readonly modeBtn = el('button', 'btn small mode-btn');
-  readonly recenterBtn = el('button', 'btn small', '◎');
   readonly menuBtn = el('button', 'btn round', '☰');
   readonly actionBtn = el('button', 'action-btn');
   private readonly toastBox = el('div', 'toast');
@@ -29,9 +27,6 @@ export class Hud {
     info.append(this.objectiveTitle, this.objectiveDist);
     this.objective.append(this.compass, info);
     this.objective.style.display = 'none';
-
-    const topButtons = el('div', 'buttons');
-    topButtons.append(this.modeBtn, this.recenterBtn);
 
     // Barre du bas : portrait + niveau, bouton d'action, menu.
     const bottom = el('div', 'bottom-bar');
@@ -47,11 +42,7 @@ export class Hud {
     this.actionBtn.append(el('span', 'action-icon', '✦'));
     bottom.append(profile, this.actionBtn, this.menuBtn);
 
-    root.append(this.objective, topButtons, bottom, this.toastBox);
-  }
-
-  setMode(mode: 'gps' | 'free'): void {
-    this.modeBtn.textContent = mode === 'gps' ? '📡 GPS' : '🕹️ Libre';
+    root.append(this.objective, bottom, this.toastBox);
   }
 
   setObjective(title: string | null): void {
