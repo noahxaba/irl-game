@@ -14,7 +14,11 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #f3c6d3; col
 #hud > * { pointer-events: auto; }
 
 /* Objectif en haut */
-.objective { position: absolute; top: calc(12px + env(safe-area-inset-top)); left: 12px; right: 12px; display: flex; gap: 12px;
+.clock { position: absolute; top: calc(10px + env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); z-index: 2;
+  font-family: var(--display); font-size: 18px; letter-spacing: 0.06em; color: #fff; white-space: nowrap; pointer-events: none;
+  background: rgba(42, 22, 64, 0.55); border: 2px solid rgba(255, 214, 232, 0.6); border-radius: 999px; padding: 4px 14px 2px;
+  text-shadow: 0 1px 0 rgba(42, 22, 64, 0.6); }
+.objective { position: absolute; top: calc(52px + env(safe-area-inset-top)); left: 12px; right: 12px; display: flex; gap: 12px;
   align-items: center; background: var(--card); border: 2px solid var(--violet-deep); border-radius: 16px; padding: 8px 14px;
   box-shadow: 0 4px 0 var(--violet-deep); }
 .compass { font-size: 22px; color: #ff6fa3; width: 28px; text-align: center; transition: transform 0.2s; }

@@ -11,7 +11,7 @@ export interface CharacterRig {
   dispose?(): void;
 }
 
-const INK = 0x2a1640;
+export const INK = 0x2a1640;
 
 /** Dégradé à 3 paliers : donne l'ombrage "illustré" (cel-shading). */
 export function toonRamp(): THREE.DataTexture {
@@ -24,7 +24,7 @@ export function toonRamp(): THREE.DataTexture {
 }
 
 /** Contour sombre : la surface est poussée le long des normales et rendue de l'intérieur. Marche aussi sur les modèles animés. */
-function outlineMaterial(thickness: number): THREE.MeshBasicMaterial {
+export function outlineMaterial(thickness: number): THREE.MeshBasicMaterial {
   const m = new THREE.MeshBasicMaterial({ color: INK, side: THREE.BackSide });
   m.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader.replace(

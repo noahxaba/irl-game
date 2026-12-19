@@ -9,17 +9,49 @@ export const palette = {
   landuse: '#ecb6cc',
   park: '#c9a7e0',
   water: '#7b8ee8',
-  roadMinor: '#fff6ee',
-  roadMajor: '#ffe0b8',
+  roadMinor: '#8f6c9e',
+  roadMajor: '#7d5c93',
   roadEdge: '#c46aa0',
   buildingLow: '#f2a7c3',
   buildingMid: '#d892d6',
   buildingHigh: '#9b7fd4',
+  sidewalk: '#f9dcd9',
+  marking: '#fffaf2',
+  path: '#f6e4dc',
+  roofLow: '#c77fb4',
+  roofMid: '#a873c4',
+  roofHigh: '#7d62b8',
   label: '#6b3f8c',
   skyTop: '#a77ad6',
   horizon: '#ffb38a',
   fog: '#f7a6c0',
 };
+
+/** Largeur réelle des voies, en mètres, selon la classe OSM (chaussée seule). */
+const ROAD_METERS: unknown[] = [
+  'match', ['get', 'class'],
+  ['motorway', 'trunk'], 18,
+  'primary', 14,
+  'secondary', 12,
+  'tertiary', 10,
+  'minor', 7,
+  'service', 4.5,
+  3,
+];
+
+/**
+ * Largeur de ligne exprimée en mètres réels (et non en pixels) : la rue garde sa vraie taille à tous les zooms.
+ * Approximation à la latitude ~48° (Europe de l'Ouest) ; l'écart reste faible ailleurs pour un rendu stylisé.
+ */
+function meters(m: number | unknown[], extra = 0): unknown[] {
+  const mpp = (z: number) => (78271.5 * 0.67) / 2 ** z; // mètres par pixel (tuiles 512 px)
+  const w = typeof m === 'number' ? m + extra : ['+', m, extra];
+  return ['interpolate', ['exponential', 2], ['zoom'], 12, ['/', w, mpp(12)], 22, ['/', w, mpp(22)]];
+}
+
+const ROADS = ['minor', 'service', 'primary', 'secondary', 'tertiary', 'trunk', 'motorway'];
+const MAJOR = ['primary', 'secondary', 'tertiary', 'trunk', 'motorway'];
+const height = ['coalesce', ['get', 'render_height'], 10];
 
 /**
  * Style de carte maison, ambiance "ville au coucher du soleil".
@@ -52,39 +84,60 @@ export const sunsetCityStyle: StyleSpecification = {
     { id: 'park', type: 'fill', source: 'osm', 'source-layer': 'park', paint: { 'fill-color': palette.park } },
     { id: 'water', type: 'fill', source: 'osm', 'source-layer': 'water', paint: { 'fill-color': palette.water } },
     {
+      // Trottoirs : bande claire de chaque côté de la chaussée.
+      id: 'sidewalks',
+      type: 'line',
+      source: 'osm',
+      'source-layer': 'transportation',
+      filter: ['in', ['get', 'class'], ['literal', ROADS]],
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: { 'line-color': palette.sidewalk, 'line-width': meters(ROAD_METERS, 5) as never },
+    },
+    {
+      // Bordure de trottoir.
       id: 'roads-edge',
       type: 'line',
       source: 'osm',
       'source-layer': 'transportation',
-      filter: ['in', ['get', 'class'], ['literal', ['minor', 'service', 'primary', 'secondary', 'tertiary', 'trunk', 'motorway']]],
+      filter: ['in', ['get', 'class'], ['literal', ROADS]],
       layout: { 'line-cap': 'round', 'line-join': 'round' },
-      paint: {
-        'line-color': palette.roadEdge,
-        'line-width': ['interpolate', ['exponential', 2], ['zoom'], 13, 2.5, 20, 34],
-      },
+      paint: { 'line-color': palette.roadEdge, 'line-width': meters(ROAD_METERS, 0.8) as never },
     },
     {
-      id: 'roads-minor',
+      id: 'roads',
       type: 'line',
       source: 'osm',
       'source-layer': 'transportation',
-      filter: ['in', ['get', 'class'], ['literal', ['minor', 'service']]],
+      filter: ['in', ['get', 'class'], ['literal', ROADS]],
       layout: { 'line-cap': 'round', 'line-join': 'round' },
       paint: {
-        'line-color': palette.roadMinor,
-        'line-width': ['interpolate', ['exponential', 2], ['zoom'], 13, 1.2, 20, 24],
+        'line-color': ['match', ['get', 'class'], ['minor', 'service'], palette.roadMinor, palette.roadMajor] as never,
+        'line-width': meters(ROAD_METERS) as never,
       },
     },
     {
-      id: 'roads-major',
+      // Marquage central en pointillés sur les grands axes.
+      id: 'road-markings',
       type: 'line',
       source: 'osm',
       'source-layer': 'transportation',
-      filter: ['in', ['get', 'class'], ['literal', ['primary', 'secondary', 'tertiary', 'trunk', 'motorway']]],
-      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      minzoom: 16,
+      filter: ['in', ['get', 'class'], ['literal', MAJOR]],
+      paint: { 'line-color': palette.marking, 'line-width': meters(0.25) as never, 'line-dasharray': [6, 8] },
+    },
+    {
+      // Lignes de rive (bords de chaussée) sur les grands axes : deux traits fins décalés.
+      id: 'road-edge-lines',
+      type: 'line',
+      source: 'osm',
+      'source-layer': 'transportation',
+      minzoom: 17,
+      filter: ['in', ['get', 'class'], ['literal', MAJOR]],
       paint: {
-        'line-color': palette.roadMajor,
-        'line-width': ['interpolate', ['exponential', 2], ['zoom'], 13, 1.8, 20, 30],
+        'line-color': palette.marking,
+        'line-opacity': 0.7,
+        'line-width': meters(0.18) as never,
+        'line-gap-width': meters(ROAD_METERS, -1.4) as never,
       },
     },
     {
@@ -93,25 +146,35 @@ export const sunsetCityStyle: StyleSpecification = {
       source: 'osm',
       'source-layer': 'transportation',
       filter: ['in', ['get', 'class'], ['literal', ['path', 'track']]],
-      paint: { 'line-color': '#fff7f0', 'line-opacity': 0.5, 'line-dasharray': [2, 1.5], 'line-width': 1.5 },
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: { 'line-color': palette.path, 'line-width': meters(2.2) as never },
     },
     {
+      // Murs : motif de fenêtres (images générées dans facades.ts), teinte selon la hauteur.
       id: 'buildings-3d',
       type: 'fill-extrusion',
       source: 'osm',
       'source-layer': 'building',
       minzoom: 14,
       paint: {
-        'fill-extrusion-color': [
-          'interpolate', ['linear'], ['coalesce', ['get', 'render_height'], 10],
-          0, palette.buildingLow,
-          25, palette.buildingMid,
-          70, palette.buildingHigh,
-        ],
-        'fill-extrusion-height': ['coalesce', ['get', 'render_height'], 10],
+        'fill-extrusion-pattern': ['step', height, 'facade-low', 18, 'facade-mid', 45, 'facade-high'] as never,
+        'fill-extrusion-height': height as never,
         'fill-extrusion-base': ['coalesce', ['get', 'render_min_height'], 0],
-        'fill-extrusion-opacity': 0.8,
-        'fill-extrusion-vertical-gradient': true,
+        'fill-extrusion-opacity': 0.95,
+      },
+    },
+    {
+      // Toits : fine dalle colorée posée au sommet (cache le motif de fenêtres sur le dessus).
+      id: 'buildings-roof',
+      type: 'fill-extrusion',
+      source: 'osm',
+      'source-layer': 'building',
+      minzoom: 14,
+      paint: {
+        'fill-extrusion-color': ['interpolate', ['linear'], height, 0, palette.roofLow, 25, palette.roofMid, 70, palette.roofHigh] as never,
+        'fill-extrusion-height': ['+', height, 0.4] as never,
+        'fill-extrusion-base': ['max', ['-', height, 0.6], 0] as never,
+        'fill-extrusion-opacity': 0.95,
       },
     },
     {

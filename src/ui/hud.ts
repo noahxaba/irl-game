@@ -13,6 +13,8 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: 
 /** Interface par-dessus la carte : objectif, boutons, dialogues, messages. */
 export class Hud {
   readonly root: HTMLElement;
+  /** Heure et date du jeu : celles du téléphone. */
+  private readonly clock = el('div', 'clock');
   private readonly objective = el('div', 'objective');
   private readonly objectiveTitle = el('div', 'objective-title');
   private readonly objectiveDist = el('div', 'objective-dist');
@@ -45,7 +47,17 @@ export class Hud {
     this.actionBtn.append(el('span', 'action-icon', '✦'));
     bottom.append(profile, this.actionBtn, this.menuBtn);
 
-    root.append(this.objective, bottom, this.toastBox);
+    root.append(this.clock, this.objective, bottom, this.toastBox);
+    this.tickClock();
+    window.setInterval(() => this.tickClock(), 1000);
+  }
+
+  private tickClock(): void {
+    const now = new Date();
+    const date = now.toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short' });
+    const time = now.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+    const text = `${time} · ${date}`;
+    if (this.clock.textContent !== text) this.clock.textContent = text;
   }
 
   /** Met à jour le portrait et le nom affichés en bas à gauche. */

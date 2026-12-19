@@ -12,6 +12,8 @@ import { BUILD_ID, watchForUpdates } from './core/update';
 import { Joystick } from './input/joystick';
 import { Player } from './input/location';
 import { AvatarLayer } from './map/avatarLayer';
+import { CityDecorLayer } from './map/cityDecor';
+import { registerFacades } from './map/facades';
 import { GltfCharacter, ProceduralCharacter } from './characters/rig';
 import { DEFAULT_APPEARANCE, loadAppearance, saveAppearance, type Appearance } from './characters/appearance';
 import { openCreator } from './ui/creator';
@@ -51,9 +53,11 @@ const map = new maplibregl.Map({
   boxZoom: false,
   attributionControl: { compact: true },
 });
+registerFacades(map);
 const camera = new FollowCamera(map);
 
 const avatar = new AvatarLayer(player.position);
+const decor = new CityDecorLayer(player.position);
 let appearance: Appearance = loadAppearance() ?? DEFAULT_APPEARANCE;
 let gltfRig: GltfCharacter | null = null;
 let previewSpin = false;
@@ -145,7 +149,7 @@ hud.actionBtn.addEventListener('click', async () => {
   await hud.screen('Missions', lines, ['Fermer']);
 });
 hud.menuBtn.addEventListener('click', async () => {
-  const c = await hud.screen('Menu', [`Prototype v0.5 · build ${BUILD_ID}`], ['Reprendre', 'Mon personnage', 'Me téléporter à ma position (GPS)', 'Recommencer l’histoire']);
+  const c = await hud.screen('Menu', [`Prototype v0.6 · build ${BUILD_ID}`], ['Reprendre', 'Mon personnage', 'Me téléporter à ma position (GPS)', 'Recommencer l’histoire']);
   if (c === 1) await editCharacter(false);
   if (c === 2) await teleportToGps();
   if (c === 3) {
@@ -203,6 +207,7 @@ function tick(now: number): void {
   if (previewSpin) player.heading = (player.heading + dt * 40) % 360;
   const moving = player.speed > 0.3;
   avatar.setPose(player.position, player.heading, player.speed, dt);
+  decor.follow(player.position);
   camera.update(dt, player);
   if (moving && !paused) story.check(player.position);
   if (objectiveTarget) {
@@ -214,6 +219,7 @@ function tick(now: number): void {
 
 // --- Démarrage -----------------------------------------------------------
 map.on('load', async () => {
+  map.addLayer(decor, 'street-names');
   map.addLayer(avatar);
   void loadHeroModel();
   requestAnimationFrame(tick);
