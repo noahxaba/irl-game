@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { distanceMeters, type LngLat } from '../core/geo';
 import { outlineMaterial, toonRamp } from '../characters/rig';
+import { buildingGeometry, buildingMaterial, type Footprint } from './buildings';
 
 /**
  * Mobilier urbain en 3D autour du joueur : arbres (parcs, grandes avenues) et lampadaires.
@@ -11,7 +12,8 @@ import { outlineMaterial, toonRamp } from '../characters/rig';
  * Rendu en instances (un seul appel de dessin par type d'objet), style illustré avec contours.
  */
 
-const RADIUS = 380; // mètres autour du joueur
+const RADIUS = 380; // mètres autour du joueur (arbres, lampadaires)
+const BUILDING_RADIUS = 750;
 const REBUILD_DISTANCE = 120;
 const MAX_TREES = 2500;
 const MAX_LAMPS = 900;
@@ -21,6 +23,7 @@ const HALF_ROAD: Record<string, number> = {
   motorway: 9, trunk: 9, primary: 7, secondary: 6, tertiary: 5, minor: 3.5, service: 2.25,
 };
 const AVENUES = new Set(['primary', 'secondary', 'tertiary', 'trunk']);
+const MAJOR = new Set(['primary', 'secondary', 'tertiary', 'trunk', 'motorway']);
 
 type Pt = [number, number]; // x = est, z = sud (mètres)
 type Ring = { pts: Pt[]; minX: number; minZ: number; maxX: number; maxZ: number };
@@ -146,6 +149,12 @@ function lampKind(): Kind {
   );
 }
 
+/** Pointillés au centre des grands axes : dessinés en 3D pour garder leur taille réelle à tous les zooms. */
+function dashKind(): Kind {
+  const geo = new THREE.PlaneGeometry(0.22, 3).rotateX(-Math.PI / 2).translate(0, 0.03, 0);
+  return new Kind([{ geo, mat: new THREE.MeshBasicMaterial({ color: 0xfffaf2, side: THREE.DoubleSide }) }], 4000);
+}
+
 export class CityDecorLayer implements CustomLayerInterface {
   readonly id = 'city-decor-3d';
   readonly type = 'custom' as const;
@@ -157,6 +166,8 @@ export class CityDecorLayer implements CustomLayerInterface {
   private readonly camera = new THREE.Camera();
   private readonly trees = treeKind();
   private readonly lamps = lampKind();
+  private readonly buildingMesh = new THREE.Mesh(new THREE.BufferGeometry(), buildingMaterial());
+  private readonly dashes = dashKind();
   private origin: LngLat | null = null;
   private center: LngLat;
   private dirty = true;
@@ -164,7 +175,8 @@ export class CityDecorLayer implements CustomLayerInterface {
 
   constructor(start: LngLat) {
     this.center = start;
-    this.scene.add(this.trees.group, this.lamps.group);
+    this.buildingMesh.frustumCulled = false;
+    this.scene.add(this.buildingMesh, this.trees.group, this.lamps.group, this.dashes.group);
     this.scene.add(new THREE.HemisphereLight(0xffd6e8, 0x6b4a9a, 1.6));
     const sun = new THREE.DirectionalLight(0xffc49a, 2.2);
     sun.position.set(-40, 60, 30);
@@ -198,15 +210,36 @@ export class CityDecorLayer implements CustomLayerInterface {
     const near = ([x, z]: Pt, extra = 0) => x * x + z * z < (RADIUS + extra) ** 2;
     const q = (layer: string) => this.map.querySourceFeatures('osm', { sourceLayer: layer });
 
-    // Immeubles : pour ne rien planter à l'intérieur.
+    // Immeubles : dessinés en 3D, et servent aussi à ne rien planter à l'intérieur.
     const buildings = new RingGrid();
+    const footprints: Footprint[] = [];
+    const seenB = new Set<string>();
     for (const f of q('building')) {
+      if (f.properties?.hide_3d) continue;
       const polys = f.geometry.type === 'Polygon' ? [f.geometry.coordinates] : f.geometry.type === 'MultiPolygon' ? f.geometry.coordinates : [];
+      const height = Math.max(3, Number(f.properties?.render_height ?? 10));
+      const base = Math.min(height - 1, Number(f.properties?.render_min_height ?? 0));
       for (const poly of polys) {
         const pts = poly[0].map(local);
-        if (pts.some((p: Pt) => near(p, 80))) buildings.add(ringOf(pts));
+        if (!pts.some((p: Pt) => near(p, BUILDING_RADIUS - RADIUS))) continue;
+        const r = ringOf(pts);
+        // Les tuiles se recouvrent : un même immeuble peut revenir plusieurs fois.
+        const key = `${Math.round(r.minX * 2)},${Math.round(r.minZ * 2)},${Math.round(r.maxX * 2)},${Math.round(r.maxZ * 2)},${pts.length}`;
+        if (seenB.has(key)) continue;
+        seenB.add(key);
+        if (pts.some((p: Pt) => near(p, 80))) buildings.add(r);
+        footprints.push({
+          outer: pts,
+          holes: poly.slice(1).map((h: number[][]) => h.map(local)),
+          height,
+          base,
+          seed: (Math.abs(Math.round(r.minX + om.x / unit) * 31 + Math.round(r.minZ + om.y / unit) * 17) % 997) + 1,
+        });
       }
     }
+    const geo = buildingGeometry(footprints);
+    this.buildingMesh.geometry.dispose();
+    this.buildingMesh.geometry = geo;
 
     const taken = new Set<string>();
     const free = (x: number, z: number, cell: number) => {
@@ -217,6 +250,7 @@ export class CityDecorLayer implements CustomLayerInterface {
     };
     const tree: THREE.Matrix4[] = [];
     const lamp: THREE.Matrix4[] = [];
+    const dash: THREE.Matrix4[] = [];
     const pos = new THREE.Vector3();
     const quat = new THREE.Quaternion();
     const scl = new THREE.Vector3();
@@ -235,6 +269,7 @@ export class CityDecorLayer implements CustomLayerInterface {
       for (const line of lines) {
         const pts = line.map(local);
         let carry = 0;
+        let dashCarry = 0;
         for (let i = 1; i < pts.length; i++) {
           const [ax, az] = pts[i - 1];
           const [bx, bz] = pts[i];
@@ -245,6 +280,15 @@ export class CityDecorLayer implements CustomLayerInterface {
           const nx = -dz;
           const nz = dx;
           const step = avenue ? 13 : 26;
+          if (MAJOR.has(cls)) {
+            // Un trait de 3 m tous les 8 m, calé sur le monde pour ne pas « glisser ».
+            const ang = Math.atan2(dx, dz);
+            for (let d = (8 - ((dashCarry % 8) + 8) % 8) % 8; d < len; d += 8) {
+              const cx = ax + dx * (d + 1.5), cz = az + dz * (d + 1.5);
+              if (near([cx, cz]) && free(cx, cz, 2)) place(dash, cx, cz, ang, 1);
+            }
+            dashCarry += len;
+          }
           for (let d = carry; d < len; d += step) {
             const cx = ax + dx * d;
             const cz = az + dz * d;
@@ -296,6 +340,7 @@ export class CityDecorLayer implements CustomLayerInterface {
 
     this.trees.set(tree);
     this.lamps.set(lamp);
+    this.dashes.set(dash);
     this.origin = o;
   }
 

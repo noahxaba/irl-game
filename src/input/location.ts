@@ -1,5 +1,6 @@
 import { type LngLat, offsetMeters } from '../core/geo';
 import type { Joystick } from './joystick';
+import type { Navigator } from '../map/roads';
 
 /** Vitesse max au joystick poussé à fond (m/s). Le perso est affiché ×2,5 : ça correspond à un sprint. */
 export const MAX_SPEED = 13;
@@ -24,6 +25,8 @@ export class Player {
   /** Vitesse actuelle en m/s, vers l'est et le nord. */
   readonly velocity = { east: 0, north: 0 };
   private saveTimer = 0;
+  /** Guidage par les rues (facultatif) : le personnage suit la rue et n'en sort pas. */
+  nav: Navigator | null = null;
 
   constructor(start: LngLat, private readonly joystick: Joystick) {
     this.position = { ...start };
@@ -75,7 +78,8 @@ export class Player {
     let targetSpeed = 0;
     if (push > 0) {
       targetSpeed = MAX_SPEED * push ** 1.6;
-      const target = (cameraBearingDeg + (Math.atan2(x, y) * 180) / Math.PI + 360) % 360;
+      const wanted = (cameraBearingDeg + (Math.atan2(x, y) * 180) / Math.PI + 360) % 360;
+      const target = this.nav ? this.nav.guide(this.position, wanted) : wanted;
       const diff = angleDiff(this.heading, target);
       const maxTurn = TURN_RATE * dt;
       this.heading = (this.heading + Math.max(-maxTurn, Math.min(maxTurn, diff)) + 360) % 360;
@@ -89,7 +93,8 @@ export class Player {
     this.velocity.east = Math.sin(h) * this.currentSpeed;
     this.velocity.north = Math.cos(h) * this.currentSpeed;
     if (this.currentSpeed === 0) return;
-    this.position = offsetMeters(this.position, this.velocity.east * dt, this.velocity.north * dt);
+    const next = offsetMeters(this.position, this.velocity.east * dt, this.velocity.north * dt);
+    this.position = this.nav ? this.nav.constrain(this.position, next) : next;
     this.saveTimer += dt;
     if (this.saveTimer > 2) {
       this.saveTimer = 0;

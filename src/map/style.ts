@@ -51,7 +51,6 @@ function meters(m: number | unknown[], extra = 0): unknown[] {
 
 const ROADS = ['minor', 'service', 'primary', 'secondary', 'tertiary', 'trunk', 'motorway'];
 const MAJOR = ['primary', 'secondary', 'tertiary', 'trunk', 'motorway'];
-const height = ['coalesce', ['get', 'render_height'], 10];
 
 /**
  * Style de carte maison, ambiance "ville au coucher du soleil".
@@ -116,16 +115,6 @@ export const sunsetCityStyle: StyleSpecification = {
       },
     },
     {
-      // Marquage central en pointillés sur les grands axes.
-      id: 'road-markings',
-      type: 'line',
-      source: 'osm',
-      'source-layer': 'transportation',
-      minzoom: 16,
-      filter: ['in', ['get', 'class'], ['literal', MAJOR]],
-      paint: { 'line-color': palette.marking, 'line-width': meters(0.25) as never, 'line-dasharray': [6, 8] },
-    },
-    {
       // Lignes de rive (bords de chaussée) sur les grands axes : deux traits fins décalés.
       id: 'road-edge-lines',
       type: 'line',
@@ -150,32 +139,13 @@ export const sunsetCityStyle: StyleSpecification = {
       paint: { 'line-color': palette.path, 'line-width': meters(2.2) as never },
     },
     {
-      // Murs : motif de fenêtres (images générées dans facades.ts), teinte selon la hauteur.
-      id: 'buildings-3d',
-      type: 'fill-extrusion',
+      // Emprise au sol des immeubles (vue de loin). Les immeubles en 3D proches sont dessinés par le jeu (buildings.ts).
+      id: 'buildings-footprint',
+      type: 'fill',
       source: 'osm',
       'source-layer': 'building',
-      minzoom: 14,
-      paint: {
-        'fill-extrusion-pattern': ['step', height, 'facade-low', 18, 'facade-mid', 45, 'facade-high'] as never,
-        'fill-extrusion-height': height as never,
-        'fill-extrusion-base': ['coalesce', ['get', 'render_min_height'], 0],
-        'fill-extrusion-opacity': 0.95,
-      },
-    },
-    {
-      // Toits : fine dalle colorée posée au sommet (cache le motif de fenêtres sur le dessus).
-      id: 'buildings-roof',
-      type: 'fill-extrusion',
-      source: 'osm',
-      'source-layer': 'building',
-      minzoom: 14,
-      paint: {
-        'fill-extrusion-color': ['interpolate', ['linear'], height, 0, palette.roofLow, 25, palette.roofMid, 70, palette.roofHigh] as never,
-        'fill-extrusion-height': ['+', height, 0.4] as never,
-        'fill-extrusion-base': ['max', ['-', height, 0.6], 0] as never,
-        'fill-extrusion-opacity': 0.95,
-      },
+      minzoom: 13,
+      paint: { 'fill-color': palette.roofMid, 'fill-opacity': 0.85 },
     },
     {
       id: 'street-names',

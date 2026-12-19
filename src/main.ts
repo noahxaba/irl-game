@@ -13,7 +13,7 @@ import { Joystick } from './input/joystick';
 import { Player } from './input/location';
 import { AvatarLayer } from './map/avatarLayer';
 import { CityDecorLayer } from './map/cityDecor';
-import { registerFacades } from './map/facades';
+import { RoadNetwork } from './map/roads';
 import { GltfCharacter, ProceduralCharacter } from './characters/rig';
 import { DEFAULT_APPEARANCE, loadAppearance, saveAppearance, type Appearance } from './characters/appearance';
 import { openCreator } from './ui/creator';
@@ -53,11 +53,15 @@ const map = new maplibregl.Map({
   boxZoom: false,
   attributionControl: { compact: true },
 });
-registerFacades(map);
 const camera = new FollowCamera(map);
 
 const avatar = new AvatarLayer(player.position);
 const decor = new CityDecorLayer(player.position);
+// Le personnage suit les rues : il ne peut pas traverser les immeubles ni partir à travers champs.
+const roads = new RoadNetwork(map, player.position);
+player.nav = roads;
+/** Après un départ ou une téléportation : se poser sur la rue la plus proche dès que les rues sont chargées. */
+let snapToStreet = true;
 let appearance: Appearance = loadAppearance() ?? DEFAULT_APPEARANCE;
 let gltfRig: GltfCharacter | null = null;
 let previewSpin = false;
@@ -164,6 +168,7 @@ async function teleportToGps(): Promise<boolean> {
     return false;
   }
   player.teleport(here);
+  snapToStreet = true;
   story.reanchor(here);
   hud.toast('Téléporté à ta position réelle.');
   return true;
@@ -204,6 +209,14 @@ function tick(now: number): void {
   const moving = player.speed > 0.3;
   avatar.setPose(player.position, player.heading, player.speed, dt);
   decor.follow(player.position);
+  roads.follow(player.position);
+  if (snapToStreet && roads.ready) {
+    const p = roads.nearestStreet(player.position);
+    if (p) {
+      player.position = p;
+      snapToStreet = false;
+    }
+  }
   camera.update(dt, player);
   if (moving && !paused) story.check(player.position);
   if (objectiveTarget) {
