@@ -8,7 +8,7 @@ export class Joystick {
   /** Vecteur normalisé : x = droite, y = haut de l'écran, longueur 0..1 */
   readonly value = { x: 0, y: 0 };
   /** Distance du doigt (px) pour atteindre la vitesse maximale. */
-  private readonly radius = 60;
+  private readonly radius = 55;
   private keys = new Set<string>();
   private touch = { x: 0, y: 0 };
   private origin = { x: 0, y: 0 };
@@ -44,8 +44,11 @@ export class Joystick {
       let dy = (e.clientY - this.origin.y) / this.radius;
       const len = Math.hypot(dx, dy);
       if (len > 1) {
+        // Le centre suit le doigt s'il va trop loin : on ne perd jamais le contrôle, et changer de direction reste immédiat.
         dx /= len;
         dy /= len;
+        this.origin = { x: e.clientX - dx * this.radius, y: e.clientY - dy * this.radius };
+        this.place(this.ring, this.origin.x, this.origin.y);
       }
       // Petite zone morte pour ne pas bouger sur un simple tapotement.
       this.touch = len < 0.12 ? { x: 0, y: 0 } : { x: dx, y: -dy };

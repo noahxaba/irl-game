@@ -1,10 +1,15 @@
 import { type LngLat, offsetMeters } from '../core/geo';
 import type { Joystick } from './joystick';
 
-/** Vitesse max au joystick poussé à fond (m/s). */
-export const MAX_SPEED = 16;
-/** Temps pour atteindre la vitesse visée (s) : donne de l'inertie. */
-const ACCEL_TIME = 0.35;
+/** Vitesse max au joystick poussé à fond (m/s). Le perso est affiché ×2,5 : ça correspond à un sprint. */
+export const MAX_SPEED = 13;
+/** Temps pour atteindre la vitesse visée (s) : un peu d'élan au départ, arrêt net. */
+const ACCEL_TIME = 0.22;
+const BRAKE_TIME = 0.12;
+/** Vitesse de rotation max du personnage (°/s) : il pivote vite mais sans à-coup. */
+const TURN_RATE = 720;
+
+const angleDiff = (from: number, to: number) => ((to - from + 540) % 360) - 180;
 const LAST_POS_KEY = 'irl.lastPosition.v1';
 
 /**
@@ -52,27 +57,39 @@ export class Player {
   teleport(p: LngLat): void {
     this.position = { ...p };
     this.velocity.east = this.velocity.north = 0;
+    this.currentSpeed = 0;
     localStorage.setItem(LAST_POS_KEY, JSON.stringify(p));
   }
 
+  /** Vitesse actuelle (m/s), toujours dans la direction où regarde le personnage. */
+  private currentSpeed = 0;
+
   /**
-   * Appelé à chaque image. Le joystick est relatif à la caméra :
-   * pousser vers le haut = avancer dans la direction où regarde la caméra.
+   * Appelé à chaque image. Le joystick est relatif à l'écran :
+   * le personnage part exactement dans la direction du doigt (haut = droit devant).
+   * Petite poussée = marche, poussée à fond = course.
    */
   update(dt: number, cameraBearingDeg: number): void {
     const { x, y } = this.joystick.value;
-    const b = (cameraBearingDeg * Math.PI) / 180;
-    const wantEast = (x * Math.cos(b) + y * Math.sin(b)) * MAX_SPEED;
-    const wantNorth = (-x * Math.sin(b) + y * Math.cos(b)) * MAX_SPEED;
-    const k = Math.min(1, dt / ACCEL_TIME);
-    this.velocity.east += (wantEast - this.velocity.east) * k;
-    this.velocity.north += (wantNorth - this.velocity.north) * k;
-    if (this.speed < 0.05) {
-      this.velocity.east = this.velocity.north = 0;
-      return;
+    const push = Math.min(1, Math.hypot(x, y));
+    let targetSpeed = 0;
+    if (push > 0) {
+      targetSpeed = MAX_SPEED * push ** 1.6;
+      const target = (cameraBearingDeg + (Math.atan2(x, y) * 180) / Math.PI + 360) % 360;
+      const diff = angleDiff(this.heading, target);
+      const maxTurn = TURN_RATE * dt;
+      this.heading = (this.heading + Math.max(-maxTurn, Math.min(maxTurn, diff)) + 360) % 360;
+      // Demi-tour : on ralentit pendant qu'il pivote, pour ne pas glisser de côté.
+      targetSpeed *= Math.max(0.25, Math.cos((Math.min(Math.abs(diff), 120) * Math.PI) / 240) ** 2);
     }
+    const tau = targetSpeed > this.currentSpeed ? ACCEL_TIME : BRAKE_TIME;
+    this.currentSpeed += (targetSpeed - this.currentSpeed) * Math.min(1, dt / tau);
+    if (this.currentSpeed < 0.05) this.currentSpeed = 0;
+    const h = (this.heading * Math.PI) / 180;
+    this.velocity.east = Math.sin(h) * this.currentSpeed;
+    this.velocity.north = Math.cos(h) * this.currentSpeed;
+    if (this.currentSpeed === 0) return;
     this.position = offsetMeters(this.position, this.velocity.east * dt, this.velocity.north * dt);
-    if (this.speed > 0.3) this.heading = ((Math.atan2(this.velocity.east, this.velocity.north) * 180) / Math.PI + 360) % 360;
     this.saveTimer += dt;
     if (this.saveTimer > 2) {
       this.saveTimer = 0;

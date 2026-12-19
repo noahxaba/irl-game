@@ -59,7 +59,8 @@ export class AvatarLayer implements CustomLayerInterface {
     const merc = maplibregl.MercatorCoordinate.fromLngLat([this.position.lng, this.position.lat], 0);
     const s = merc.meterInMercatorCoordinateUnits() * this.displayScale;
 
-    this.rig.update(this.dt, this.speed);
+    // Le perso est agrandi : on anime à sa vitesse "à son échelle" pour que les pieds ne glissent pas.
+    this.rig.update(this.dt, this.speed / this.displayScale);
     this.dt = 0;
     // Cap : 0° = nord. En Three.js (et en glTF), le personnage regarde vers +z.
     this.rig.object.rotation.y = Math.PI - (this.heading * Math.PI) / 180;

@@ -6,6 +6,8 @@ const angleDiff = (from: number, to: number) => ((to - from + 540) % 360) - 180;
 
 export const MIN_ZOOM = 16.5;
 export const MAX_ZOOM = 21;
+/** Rotation max de la caméra (°/s). */
+const CAM_TURN = 80;
 
 /**
  * Caméra à la 3e personne, centrée sur le personnage.
@@ -37,14 +39,15 @@ export class FollowCamera {
 
   update(dt: number, player: Player): void {
     const speedFrac = Math.min(1, player.speed / MAX_SPEED);
-    if (speedFrac > 0.03) {
-      // Se replace derrière le personnage, plus vite quand il court.
-      const diff = angleDiff(this.bearing, player.heading);
-      const rate = 2 + 3 * speedFrac;
-      this.bearing = (this.bearing + diff * Math.min(1, dt * rate) + 360) % 360;
+    const diff = angleDiff(this.bearing, player.heading);
+    // Se replace doucement derrière le personnage quand il avance (virage en douceur, sans tourner la tête au joueur).
+    // S'il marche vers la caméra (doigt vers le bas), elle ne fait pas de demi-tour brutal : elle attend.
+    if (player.speed > 0.5 && Math.abs(diff) < 115) {
+      const turn = Math.max(-CAM_TURN, Math.min(CAM_TURN, diff * 1.4 * speedFrac ** 0.5)) * dt;
+      this.bearing = (this.bearing + turn + 360) % 360;
     }
-    this.speedOffset += (0.6 * speedFrac - this.speedOffset) * Math.min(1, dt * 2);
-    this.pitch += (60 + 6 * speedFrac - this.pitch) * Math.min(1, dt * 2);
+    this.speedOffset += (0.35 * speedFrac - this.speedOffset) * Math.min(1, dt * 1.2);
+    this.pitch += (60 + 3 * speedFrac - this.pitch) * Math.min(1, dt * 1.2);
 
     if (this.focusZoom !== null) {
       // Gros plan fixe sur le personnage (création du personnage).
@@ -55,7 +58,7 @@ export class FollowCamera {
       this.applying = false;
       return;
     }
-    const lead = 0.35; // secondes d'anticipation devant le personnage
+    const lead = 0.2; // secondes d'anticipation devant le personnage
     const c = offsetMeters(player.position, player.velocity.east * lead, player.velocity.north * lead);
     this.applying = true;
     this.map.jumpTo({

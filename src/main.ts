@@ -91,8 +91,6 @@ let paused = true;
  * Ainsi, pousser à droite fait partir le personnage à droite, puis la caméra
  * pivote derrière lui sans le faire tourner en rond.
  */
-let joystickFrame = 0;
-let joystickActive = false;
 
 const story = new StoryEngine(async (e) => {
   switch (e.type) {
@@ -200,10 +198,8 @@ let last = performance.now();
 function tick(now: number): void {
   const dt = Math.min(0.1, (now - last) / 1000);
   last = now;
-  const pushing = joystick.value.x !== 0 || joystick.value.y !== 0;
-  if (pushing && !joystickActive) joystickFrame = camera.bearing;
-  joystickActive = pushing;
-  if (!paused) player.update(dt, joystickFrame);
+  // Joystick relatif à l'écran tel qu'il est maintenant : le doigt indique toujours la direction vue à l'écran.
+  if (!paused) player.update(dt, camera.bearing);
   if (previewSpin) player.heading = (player.heading + dt * 40) % 360;
   const moving = player.speed > 0.3;
   avatar.setPose(player.position, player.heading, player.speed, dt);
