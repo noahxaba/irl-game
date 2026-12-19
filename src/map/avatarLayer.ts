@@ -128,6 +128,8 @@ export class AvatarLayer implements CustomLayerInterface {
     const m = new THREE.Matrix4().fromArray(options.defaultProjectionData.mainMatrix as unknown as number[]);
     this.camera.projectionMatrix = m.multiply(world);
     this.renderer.resetState();
+    // Le personnage reste toujours visible, même derrière un immeuble.
+    this.renderer.clearDepth();
     this.renderer.render(this.scene, this.camera);
     this.map.triggerRepaint();
   }
