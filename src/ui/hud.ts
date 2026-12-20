@@ -24,6 +24,10 @@ export class Hud {
   private readonly toastBox = el('div', 'toast');
   private readonly portrait = el('div', 'portrait');
   private readonly playerName = el('div', 'player-name', 'Nouveau');
+  private readonly level = el('div', 'level', 'Niv. 1');
+  private readonly xpFill = el('div', 'xp-fill');
+  /** Image 3D du personnage (haut du corps) ; en attendant, le dessin simple. */
+  private portraitImage: string | null = null;
   readonly bottomBar = el('div', 'bottom-bar');
   /** Menu du personnage (portrait en bas à gauche) : ouvre le créateur. */
   readonly profileBtn = el('button', 'profile');
@@ -41,11 +45,14 @@ export class Hud {
     const profile = this.profileBtn;
     profile.setAttribute('aria-label', 'Mon personnage');
     const portrait = this.portrait;
-    const level = el('div', 'level', '1');
-    const name = this.playerName;
+    // Portrait, puis nom et niveau en dessous, avec la barre d'expérience.
+    const who = el('div', 'profile-info');
+    const levelRow = el('div', 'level-row');
     const xp = el('div', 'xp');
-    xp.append(el('div', 'xp-fill'));
-    profile.append(portrait, level, name, xp);
+    xp.append(this.xpFill);
+    levelRow.append(this.level, xp);
+    who.append(this.playerName, levelRow);
+    profile.append(portrait, who);
     this.actionBtn.setAttribute('aria-label', 'Missions');
     this.actionBtn.append(el('span', 'action-icon', '✦'));
     bottom.append(profile, this.actionBtn, this.menuBtn);
@@ -65,8 +72,24 @@ export class Hud {
 
   /** Met à jour le portrait et le nom affichés en bas à gauche. */
   setProfile(a: Appearance): void {
-    this.portrait.innerHTML = portraitSvg(a);
+    if (!this.portraitImage) this.portrait.innerHTML = portraitSvg(a);
     this.playerName.textContent = a.name || 'Nouveau';
+  }
+
+  /** Affiche le rendu 3D du personnage dans le portrait. */
+  setPortraitImage(url: string): void {
+    this.portraitImage = url;
+    const img = document.createElement('img');
+    img.src = url;
+    img.alt = '';
+    this.portrait.replaceChildren(img);
+  }
+
+  /** Niveau et progression vers le suivant (0..1), sous le nom. */
+  setLevel(level: number, progress: number): void {
+    const text = `Niv. ${level}`;
+    if (this.level.textContent !== text) this.level.textContent = text;
+    this.xpFill.style.width = `${Math.round(Math.min(1, Math.max(0, progress)) * 100)}%`;
   }
 
   setObjective(title: string | null): void {

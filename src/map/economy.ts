@@ -38,6 +38,15 @@ export function restore(raw:string|null):Save{
     (s.job!==null&&!site(s.job)))throw Error('Sauvegarde illisible');
   return s;
 }
+/** Expérience gagnée en jouant (marche, lieux visités, livraisons, défis) et niveau qui en découle. */
+export function experience(s:Save){
+  let defis=0;for(let c=s.claimed;c;c&=c-1)defis++;
+  const xp=Math.floor(s.meters/10)+s.visited*20+s.jobs*100+defis*150;
+  // Niveau n atteint à 250·n·(n−1)/2 points : chaque niveau demande 250 points de plus que le précédent.
+  let level=1;while(xp>=250*level*(level+1)/2)level++;
+  const from=250*level*(level-1)/2,to=250*level*(level+1)/2;
+  return {xp,level,progress:(xp-from)/(to-from)};
+}
 export function payout(s:Save){return 150+s.boost+(s.bag[2]?25:0);}
 export type Action={type:'skin';id:number}|{type:'buy'|'use';id:number}|{type:'bank';deposit:number}|{type:'take'|'deliver'|'cancel'};
 // Une seule écriture par opération, y compris le retrait du colis et son paiement.

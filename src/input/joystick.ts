@@ -40,7 +40,7 @@ export class Joystick {
       el.style.transform = 'translate('+x+'px,'+y+'px) translate(-50%,-50%)';
     };
     surface.addEventListener('pointerdown', e => {
-      if (e.target instanceof Element && e.target.closest('a,button,.maplibregl-ctrl')) return;
+      if (e.target instanceof Element && e.target.closest('a,button,.profile,.maplibregl-ctrl')) return;
       const look = e.button === 2 || e.clientX >= innerWidth * .5;
       // En haut de l'écran, accepter aussi le premier doigt à gauche.
       if(e.pointerType==='touch' && look && this.moveId!==null && this.viewId===null &&

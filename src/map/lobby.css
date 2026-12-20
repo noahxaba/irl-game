@@ -1,7 +1,7 @@
 html,body,#map,#hud{width:100%;height:100%;height:100dvh;margin:0;overscroll-behavior:none}
 html:fullscreen,html:fullscreen body{height:100%;background:#101929}
 #hud{--top:calc(12px + env(safe-area-inset-top));--right:calc(14px + env(safe-area-inset-right));--left:calc(14px + env(safe-area-inset-left));--ink-night:#101b2c;--gold:#ffcf74}
-#hud .clock,#hud .dq-outfit,#hud .level,#hud .xp,#hud:has(.overlay,.creator) :is(.irl-date,.bottom-bar){display:none}
+#hud .clock,#hud .dq-outfit,#hud:has(.overlay,.creator) :is(.irl-date,.bottom-bar){display:none}
 #hud .irl-date,#hud .dq-wallet{position:absolute;top:var(--top);color:#fff8e9;display:flex;flex-direction:column;justify-content:center;align-items:flex-start;background:#0d192bed;box-shadow:0 6px 20px #12182830;border:1px solid #ffffff27;border-radius:16px;padding:8px 14px;gap:0;min-height:73px;line-height:1}
 #hud .irl-date{left:var(--left);pointer-events:none}
 .irl-day,#hud .dq-wallet:before{font:700 clamp(12px,3.8vw,18px)/1.2 Outfit,system-ui}
@@ -22,9 +22,17 @@ html:fullscreen,html:fullscreen body{height:100%;background:#101929}
 .irl-menu,.irl-missions{display:flex;align-items:center;justify-content:center;gap:10px;height:53px;border-radius:18px;border:1px solid #ffffff4d;box-shadow:0 6px 16px #0e162a40}
 .irl-menu{position:absolute;left:50%;transform:translateX(-50%);background:var(--gold);color:var(--ink-night);padding:0 21px;font-size:19px}
 .irl-missions{margin-left:auto;background:#111f32;color:var(--gold);width:53px}
-#hud .profile{width:95px}
-#hud .player-name{top:23px;max-width:60px;text-overflow:ellipsis;overflow:hidden}
-#hud .portrait{border:3px solid #fff3d4}
+/* Profil épuré : portrait 3D du personnage, nom, puis niveau et barre d'expérience en dessous. */
+#hud .profile{display:flex;flex-direction:column;align-items:center;gap:3px;width:78px;height:auto;transform:none;pointer-events:auto;touch-action:manipulation;-webkit-tap-highlight-color:transparent;align-self:flex-end;margin-bottom:6px}
+#hud .profile .portrait{position:relative;left:auto;top:auto;width:58px;height:58px;border:3px solid #fff3d4;box-shadow:0 5px 14px #0e162a55;background:radial-gradient(circle at 50% 35%,#ffe7a3,#f3a35c 70%,#d9784a)}
+#hud .profile:active .portrait{transform:scale(.94)}
+#hud .portrait img{width:100%;height:100%;object-fit:cover;display:block}
+#hud .profile-info{display:flex;flex-direction:column;align-items:center;gap:3px;width:100%}
+#hud .player-name{position:static;font:400 15px/1 var(--display);letter-spacing:.05em;color:#fff;text-shadow:0 1px 3px #0009;max-width:78px;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+#hud .level-row{display:flex;align-items:center;gap:5px}
+#hud .level{display:block;position:static;font:700 10px/1 Outfit,system-ui;background:var(--gold);color:var(--ink-night);border-radius:7px;padding:3px 5px;height:auto;min-width:0;border:0;letter-spacing:.02em}
+#hud .xp{display:block;position:static;width:30px;height:5px;border-radius:3px;background:#ffffff40;overflow:hidden}
+#hud .xp-fill{display:block;position:static;height:100%;width:0;background:#9cf4c2;border-radius:3px}
 #hud .irl-intro,#hud .irl-sheet{font-family:Outfit,system-ui;color:#fff4db;z-index:25;overflow:hidden}
 #hud .irl-intro{background:#121e35;isolation:isolate;padding:0}
 .irl-art{position:absolute;overflow:visible;height:100%;width:100%;inset:0;z-index:-2}
@@ -69,7 +77,7 @@ html:fullscreen,html:fullscreen body{height:100%;background:#101929}
 .irl-challenge button:disabled{color:#c6d8df}
 @keyframes irl-up{from{transform:translateY(12px);opacity:0}}
 @media(prefers-reduced-motion:reduce){.irl-brand h1,.irl-panel{animation:none}}
-@media(max-width:360px){#hud .irl-date,#hud .dq-wallet{padding:7px 10px}.irl-panel{padding:13px}.irl-tile{padding:10px}#hud .player-name{display:none}}
+@media(max-width:360px){#hud .irl-date,#hud .dq-wallet{padding:7px 10px}.irl-panel{padding:13px}.irl-tile{padding:10px}#hud .profile{width:70px}}
 @media(max-height:560px){.irl-brand{left:10%;top:24%}.irl-choices{width:44%;right:5%;bottom:16%}.irl-brand h1{font-size:38vh}.irl-intro .irl-primary,.irl-secondary{min-height:44px}.irl-tip{font-size:11px}#hud .irl-date,#hud .dq-wallet{min-height:52px;padding:5px 10px;font-size:26px}.irl-day,#hud .dq-wallet:before{font-size:12px}#hud .view-switch{top:71px}#hud .view-reset{top:117px}#hud .view-reset[aria-pressed]{top:164px!important}#hud .dq-guide{top:72px}#hud .dq-enter{bottom:76px}}
 
 #hud .irl-art{width:48dvh;left:50%;transform:translateX(-50%)}

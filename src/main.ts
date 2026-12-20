@@ -21,6 +21,8 @@ import { DEFAULT_APPEARANCE, loadAppearance, saveAppearance, type Appearance } f
 import { openCreator } from './ui/creator';
 import { HERO_MODEL } from './characters/roster';
 import { StylizedCharacter } from './characters/stylized';
+import { renderPortrait } from './ui/portraitRender';
+import { experience } from './map/economy';
 import { FollowCamera } from './map/camera';
 import { sunsetCityStyle } from './map/style';
 import { Hud } from './ui/hud';
@@ -67,11 +69,22 @@ player.nav = roads;
 let snapToStreet = true;
 let appearance: Appearance = loadAppearance() ?? DEFAULT_APPEARANCE;
 /** Personnage chargé (stylisé ou détaillé) : il change d'apparence sans être reconstruit. */
+const heroMode = new URLSearchParams(location.search).get('hero');
 let gltfRig: { applyAppearance(a: Appearance): void } | null = null;
 function applyAppearance(a: Appearance): void {
   if (gltfRig) gltfRig.applyAppearance(a);
   else avatar.setRig(new ProceduralCharacter(a));
   hud.setProfile(a);
+  schedulePortrait(a);
+}
+/** Portrait 3D du personnage, refait un instant après la dernière retouche. */
+let portraitTimer = 0;
+function schedulePortrait(a: Appearance): void {
+  if (heroMode === 'simple') return;
+  window.clearTimeout(portraitTimer);
+  portraitTimer = window.setTimeout(() => {
+    renderPortrait(a).then((url) => hud.setPortraitImage(url)).catch((err) => console.warn('[IRL] Portrait non rendu.', err));
+  }, 400);
 }
 applyAppearance(appearance);
 const district = new DistrictUI(map, roads, hud.root, () => appearance, look => {
@@ -80,6 +93,13 @@ const district = new DistrictUI(map, roads, hud.root, () => appearance, look => 
   appearance = next;
   applyAppearance(next);
 });
+// Niveau du joueur sous son nom, d'après ce qu'il a fait en jeu.
+const showLevel = () => {
+  const xp = experience(district.state);
+  hud.setLevel(xp.level, xp.progress);
+};
+showLevel();
+window.setInterval(showLevel, 1000);
 
 /** Ouvre l'écran de création (au premier lancement, ou depuis le portrait en bas à gauche). */
 async function editCharacter(firstTime: boolean): Promise<void> {
@@ -121,7 +141,6 @@ async function teleportToGps(): Promise<boolean> {
  * Pour tester un autre modèle sans le publier : ajoute ?model=<adresse du .glb> au lien.
  */
 const modelOverride = new URLSearchParams(location.search).get('model');
-const heroMode = new URLSearchParams(location.search).get('hero');
 async function loadHeroModel(): Promise<void> {
   if (heroMode === 'simple') return;
   if (modelOverride === null && heroMode !== 'detaille') {
