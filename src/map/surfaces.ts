@@ -45,6 +45,7 @@ export class GroundDetail {
   private mask:THREE.CanvasTexture;
   private ways=new Map<number,Path2D>();
   private plazas=new Path2D();
+  private widthFactor=1;
   readonly mesh:THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>;
   constructor(){
     this.canvas.width=this.canvas.height=SIZE;
@@ -74,7 +75,10 @@ export class GroundDetail {
           float fine=texture2D(grainMap,uvWorld*2.0).r-.5;
           float coarse=texture2D(grainMap,uvWorld*.5).r-.5;
           float grain=.19*fine+.095*coarse;
-          float stone=joint*.67+grain*.38;
+          // Le joint se fond lorsque la petite largeur d'une dalle approche quatre pixels.
+          float footprint=max(length(dFdx(uvWorld)),length(dFdy(uvWorld)))*16.;
+          float resolution=1.-smoothstep(.10,.31,footprint);
+          float stone=joint*.67*resolution+grain*.38;
           float detail=dot(kind,vec2(grain,stone));
           vec2 edge=min(ground,1.0-ground);
           float fade=smoothstep(.0,.08,min(edge.x,edge.y));
@@ -91,6 +95,7 @@ export class GroundDetail {
     const snap=(v:number)=>Math.round(v/32)*32;
     const dx=(snap(worldX)-worldX)/scale,dz=(snap(worldZ)-worldZ)/scale;
     const width=SPAN/scale, pixels=SIZE/width;
+    this.widthFactor=1/(.67*scale);
     this.mesh.position.set(dx,0,dz);
     this.mesh.scale.set(width,1,width);
     this.ctx.setTransform(pixels,0,0,pixels,SIZE/2-dx*pixels,SIZE/2-dz*pixels);
@@ -122,10 +127,12 @@ export class GroundDetail {
     // La chaussée reste prioritaire lorsque plusieurs polygones OSM se recouvrent.
     c.fillStyle='#00ff00';
     c.fill(this.plazas);
-    for(const [color,extra] of [['#00ff00',4.6],['#000000',1.45],['#ff0000',.35]] as const){
+    // Zone de raccord en béton fin, sans joints transversaux sur le bitume.
+    // Les largeurs MapLibre suivent la projection de la carte (latitude de référence 48°).
+    for(const [color,extra] of [['#900000',6.2],['#ff0000',.35]] as const){
       c.strokeStyle=color;
       for(const [half,path] of this.ways){
-        c.lineWidth=2*half+extra;
+        c.lineWidth=(2*half+extra)*this.widthFactor;
         c.stroke(path);
       }
     }
