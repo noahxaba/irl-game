@@ -1,3 +1,4 @@
+import { Walkers } from './walkers';
 import * as maplibregl from 'maplibre-gl';
 import type { CustomLayerInterface, Map as MlMap } from 'maplibre-gl';
 import * as THREE from 'three';
@@ -132,7 +133,7 @@ function roundTreeKind(): Kind {
     new THREE.IcosahedronGeometry(1.6, 0).translate(-1.3, 5.6, 0.7),
   ])!;
   return new Kind([
-    { geo: trunk, mat: toon(0x6a3f5e), outline: 0.05 },
+    { geo: trunk, mat: toon(0x624938), outline: 0.05 },
     { geo: crown, mat: flat(0xffffff), outline: 0.09, tint: true },
   ], MAX_TREES);
 }
@@ -156,7 +157,7 @@ function poplarKind(): Kind {
   const trunk = new THREE.CylinderGeometry(0.16, 0.24, 2.4, 6).translate(0, 1.2, 0);
   const crown = new THREE.IcosahedronGeometry(1.5, 1).scale(1, 2.6, 1).translate(0, 5.6, 0);
   return new Kind([
-    { geo: trunk, mat: toon(0x6a3f5e), outline: 0.05 },
+    { geo: trunk, mat: toon(0x624938), outline: 0.05 },
     { geo: crown, mat: flat(0xffffff), outline: 0.08, tint: true },
   ], 900);
 }
@@ -180,7 +181,7 @@ function lampKind(): Kind {
   ])!;
   const light = new THREE.BoxGeometry(0.4, 0.06, 0.26).translate(0, 5.74, 1.2);
   return new Kind([
-    { geo: pole, mat: toon(0x4a2f6b), outline: 0.035 },
+    { geo: pole, mat: toon(0x37434e), outline: 0.035 },
     { geo: light, mat: new THREE.MeshBasicMaterial({ color: 0xffe2a8 }) },
   ], MAX_LAMPS);
 }
@@ -197,9 +198,9 @@ function roofPropKind(): Kind {
   return new Kind([{ geo, mat: toon(0xffffff), outline: 0.03, tint: true }], 3000);
 }
 
-const LEAVES = ['#9a58b8', '#b06fc0', '#8a4fa8', '#c37bc2', '#a364c9', '#d38ab8'].map((c) => new THREE.Color(c));
-const PINES = ['#6e4a9e', '#7d55a8', '#5f4290'].map((c) => new THREE.Color(c));
-const BUSHES = ['#a866b8', '#b97ac4', '#9256a8', '#c88fc8'].map((c) => new THREE.Color(c));
+const LEAVES = ['#659268','#86a357','#547e60','#a3ac57','#789556','#c5853f'].map((c) => new THREE.Color(c));
+const PINES = ['#326458','#3d7360','#2f544c'].map((c) => new THREE.Color(c));
+const BUSHES = ['#71964f','#618553','#567d52','#7b9b5b'].map((c) => new THREE.Color(c));
 const ROOF_PROPS = ['#e9d6e6', '#bfa6c9', '#8d6f9e', '#d7b9c4'].map((c) => new THREE.Color(c));
 
 /** Tuile z14 (celle des données) qui contient un point. */
@@ -245,6 +246,7 @@ export class CityDecorLayer implements CustomLayerInterface {
   private map!: MlMap;
   private renderer!: THREE.WebGLRenderer;
   private readonly scene = new THREE.Scene();
+  private walkers = new Walkers(this.scene);
   private readonly camera = new THREE.Camera();
   private readonly trees = roundTreeKind();
   private readonly pines = pineKind();
@@ -265,8 +267,8 @@ export class CityDecorLayer implements CustomLayerInterface {
     this.buildingMesh.frustumCulled = false;
     for (const k of [this.trees, this.pines, this.poplars, this.bushes, this.lamps, this.stripes, this.roofProps]) this.scene.add(k.group);
     this.scene.add(this.buildingMesh);
-    this.scene.add(new THREE.HemisphereLight(0xffd6e8, 0x6b4a9a, 1.6));
-    const sun = new THREE.DirectionalLight(0xffc49a, 2.2);
+    this.scene.add(new THREE.HemisphereLight(0xfff6df, 0x7787a0, 1.6));
+    const sun = new THREE.DirectionalLight(0xffe6bc, 2.2);
     sun.position.set(-40, 60, 30);
     this.scene.add(sun);
   }
@@ -382,6 +384,7 @@ export class CityDecorLayer implements CustomLayerInterface {
     this.buildingMesh.geometry = geo;
 
     // --- Rues : arbres d'alignement, lampadaires, voitures garées, marquages ---
+    this.walkers.begin();
     const roads = q('transportation').filter((f) => HALF_ROAD[f.properties?.class as string] !== undefined && f.properties?.brunnel !== 'tunnel');
     // Carrefours : extrémités de lignes partagées par au moins 3 tronçons.
     const ends = new Map<string, number>();
@@ -414,6 +417,10 @@ export class CityDecorLayer implements CustomLayerInterface {
           const k = (d - cum[i - 1]) / len;
           return { x: ax + (bx - ax) * k, z: az + (bz - az) * k, dx: (bx - ax) / len, dz: (bz - az) / len };
         };
+        if (cls !== 'motorway' && cls !== 'trunk') {
+          this.walkers.offer(at,total,half,endKey(pts[0])+':'+endKey(pts[pts.length-1]),
+            (x,z)=>buildings.hits(x,z,.55));
+        }
         const startJ = (ends.get(endKey(pts[0])) ?? 0) >= 3;
         const endJ = (ends.get(endKey(pts[pts.length - 1])) ?? 0) >= 3;
         // Passages piétons près des carrefours.
@@ -488,6 +495,7 @@ export class CityDecorLayer implements CustomLayerInterface {
       }
     }
 
+    this.walkers.finish();
     this.trees.set(out.tree);
     this.pines.set(out.pine);
     this.poplars.set(out.poplar);
@@ -515,6 +523,7 @@ export class CityDecorLayer implements CustomLayerInterface {
     const m = new THREE.Matrix4().fromArray(options.defaultProjectionData.mainMatrix as unknown as number[]);
     this.camera.projectionMatrix = m.multiply(world);
 
+    this.walkers.update(now);
     this.renderer.resetState();
     this.renderer.render(this.scene, this.camera);
   }

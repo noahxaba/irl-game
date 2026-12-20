@@ -1,107 +1,102 @@
-/**
- * Joystick invisible : pose le doigt n'importe où sur la carte et glisse.
- * Le point de contact devient le centre du joystick. Un repère très discret
- * apparaît seulement pendant le toucher. Deux doigts = zoom (le joystick s'efface).
- * Au clavier : ZQSD / WASD / flèches.
- */
+/** Deux pointeurs indépendants. Chaque pouce garde sa fonction hors de sa moitié. */
 export class Joystick {
-  /** Vecteur normalisé : x = droite, y = haut de l'écran, longueur 0..1 */
   readonly value = { x: 0, y: 0 };
-  /** Distance du doigt (px) pour atteindre la vitesse maximale. */
-  private readonly radius = 55;
   private keys = new Set<string>();
   private touch = { x: 0, y: 0 };
-  private origin = { x: 0, y: 0 };
-  private pointerId: number | null = null;
-  private readonly pointers = new Set<number>();
-  private readonly ring: HTMLDivElement;
-  private readonly knob: HTMLDivElement;
-
-  constructor(surface: HTMLElement, overlayParent: HTMLElement) {
-    this.ring = document.createElement('div');
+  private moveId: number | null = null;
+  private viewId: number | null = null;
+  private ring = document.createElement('div');
+  private knob = document.createElement('div');
+  yaw = 0;
+  tilt = 0;
+  zoom = 0;
+  recenter = false;
+  constructor(surface: HTMLElement, hud: HTMLElement) {
     this.ring.className = 'touch-ring';
-    this.knob = document.createElement('div');
     this.knob.className = 'touch-knob';
-    overlayParent.append(this.ring, this.knob);
-
-    surface.addEventListener('pointerdown', (e) => {
-      this.pointers.add(e.pointerId);
-      if (this.pointers.size > 1) {
-        // Deuxième doigt : on laisse la carte gérer le zoom.
-        this.release();
-        return;
+    hud.append(this.ring, this.knob);
+    let ox = 0, oy = 0, vx = 0, vy = 0;
+    const place = (el: HTMLElement, x: number, y: number) => {
+      el.style.transform = 'translate('+x+'px,'+y+'px) translate(-50%,-50%)';
+    };
+    surface.addEventListener('pointerdown', e => {
+      if (e.target instanceof Element && e.target.closest('a,button,.maplibregl-ctrl')) return;
+      const look = e.button === 2 || e.clientX >= innerWidth * .5;
+      if (look) {
+        if (this.viewId !== null) return;
+        this.viewId = e.pointerId;
+        vx = e.clientX; vy = e.clientY;
+      } else {
+        if (this.moveId !== null) return;
+        this.moveId = e.pointerId;
+        ox = e.clientX; oy = e.clientY;
+        for (const el of [this.ring, this.knob]) {
+          place(el, ox, oy);
+          el.classList.add('show');
+        }
       }
-      this.pointerId = e.pointerId;
-      this.origin = { x: e.clientX, y: e.clientY };
-      this.place(this.ring, e.clientX, e.clientY);
-      this.place(this.knob, e.clientX, e.clientY);
-      this.ring.classList.add('show');
-      this.knob.classList.add('show');
+      surface.setPointerCapture(e.pointerId);
     });
-    window.addEventListener('pointermove', (e) => {
-      if (e.pointerId !== this.pointerId) return;
-      let dx = (e.clientX - this.origin.x) / this.radius;
-      let dy = (e.clientY - this.origin.y) / this.radius;
-      const len = Math.hypot(dx, dy);
-      if (len > 1) {
-        // Le centre suit le doigt s'il va trop loin : on ne perd jamais le contrôle, et changer de direction reste immédiat.
-        dx /= len;
-        dy /= len;
-        this.origin = { x: e.clientX - dx * this.radius, y: e.clientY - dy * this.radius };
-        this.place(this.ring, this.origin.x, this.origin.y);
+    surface.addEventListener('contextmenu', e => e.preventDefault());
+    surface.addEventListener('pointermove', e => {
+      if (e.pointerId === this.viewId) {
+        this.yaw += (e.clientX - vx) * .32;
+        this.tilt += (e.clientY - vy) * .17;
+        vx = e.clientX; vy = e.clientY;
       }
-      // Petite zone morte pour ne pas bouger sur un simple tapotement.
-      this.touch = len < 0.12 ? { x: 0, y: 0 } : { x: dx, y: -dy };
-      this.place(this.knob, this.origin.x + dx * this.radius, this.origin.y + dy * this.radius);
+      if (e.pointerId !== this.moveId) return;
+      const dx = e.clientX - ox, dy = e.clientY - oy;
+      const r = Math.max(.001, Math.hypot(dx, dy));
+      const power = Math.max(0, Math.min(1, (r - 5) / 47));
+      this.touch = {x: dx / r * power, y: -dy / r * power};
+      place(this.knob, ox + this.touch.x * 47, oy - this.touch.y * 47);
       this.update();
     });
     const end = (e: PointerEvent) => {
-      this.pointers.delete(e.pointerId);
-      if (e.pointerId === this.pointerId) this.release();
+      if (this.viewId === e.pointerId) this.viewId = null;
+      if (this.moveId === e.pointerId) this.release();
     };
-    window.addEventListener('pointerup', end);
-    window.addEventListener('pointercancel', end);
-
-    window.addEventListener('keydown', (e) => {
+    for (const name of ['pointerup','pointercancel','lostpointercapture'] as const)
+      surface.addEventListener(name, end);
+    window.addEventListener('keydown', e => {
+      if (e.ctrlKey || e.metaKey || e.altKey || (e.target instanceof HTMLElement &&
+        (e.target.matches('input,textarea,select') || e.target.isContentEditable))) return;
       this.keys.add(e.key.toLowerCase());
+      if (e.key.toLowerCase() === 'r') this.recenter = true;
       this.update();
     });
-    window.addEventListener('keyup', (e) => {
+    window.addEventListener('keyup', e => {
       this.keys.delete(e.key.toLowerCase());
       this.update();
     });
-    window.addEventListener('blur', () => {
-      this.keys.clear();
-      this.release();
-    });
+    window.addEventListener('blur', () => this.reset());
+    document.addEventListener('visibilitychange', () => this.reset());
   }
-
+  reset(): void {
+    this.keys.clear();
+    this.viewId = null;
+    this.yaw = this.tilt = this.zoom = 0;
+    this.recenter = false;
+    this.release();
+  }
   private release(): void {
-    this.pointerId = null;
-    this.touch = { x: 0, y: 0 };
-    this.ring.classList.remove('show');
-    this.knob.classList.remove('show');
+    this.moveId = null;
+    this.touch = {x:0, y:0};
+    for (const el of [this.ring, this.knob]) {
+      el.classList.remove('show');
+      el.style.transform = '';
+    }
     this.update();
   }
-
-  private place(el: HTMLElement, x: number, y: number): void {
-    el.style.transform = `translate(${x}px, ${y}px) translate(-50%, -50%)`;
-  }
-
   private update(): void {
     const k = this.keys;
-    let x = this.touch.x;
-    let y = this.touch.y;
-    if (k.has('arrowup') || k.has('z') || k.has('w')) y += 1;
-    if (k.has('arrowdown') || k.has('s')) y -= 1;
-    if (k.has('arrowleft') || k.has('q') || k.has('a')) x -= 1;
-    if (k.has('arrowright') || k.has('d')) x += 1;
-    const len = Math.hypot(x, y);
-    if (len > 1) {
-      x /= len;
-      y /= len;
-    }
-    this.value.x = x;
-    this.value.y = y;
+    let {x,y} = this.touch;
+    if (k.has('z') || k.has('w') || k.has('arrowup')) y++;
+    if (k.has('s') || k.has('arrowdown')) y--;
+    if (k.has('q') || k.has('a') || k.has('arrowleft')) x--;
+    if (k.has('d') || k.has('arrowright')) x++;
+    const scale = (k.has('shift') ? .46 : 1) / Math.max(1, Math.hypot(x,y));
+    this.value.x = x * scale;
+    this.value.y = y * scale;
   }
 }

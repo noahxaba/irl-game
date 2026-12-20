@@ -18,10 +18,10 @@ export type Footprint = {
   seed: number;
 };
 
-const WALLS = ['#f2a7c3', '#f6b8a8', '#e89ab8', '#d892d6', '#c59be0', '#f4c4b0', '#e7a1a1', '#b996dc', '#f0b3d0', '#ffc9a8', '#e3a6e0'];
-const GLASS_WALLS = ['#8e7fd8', '#a58ee0', '#7f6cc4', '#b68ad8'];
-const ROOFS = ['#b27aa8', '#a873c4', '#c38db8', '#9a76b8', '#bf8f9f'];
-const SLATE = '#6f5f93';
+const WALLS = ['#e7d5b8','#d1be9e','#b78169','#ded6c9','#bdad93','#f4e3c9','#d9af92','#a9b5b7','#e8c19c','#c89b73','#d7cdb8'];
+const GLASS_WALLS = ['#739097','#859eac','#647d91','#91adb1'];
+const ROOFS = ['#667787','#707d85','#a36044','#526573','#996652'];
+const SLATE = '#505e72';
 
 export type Style = { style: number; floor: number; bay: number; awning: number; wall: THREE.Color; roof: THREE.Color; lit: number };
 
@@ -183,8 +183,8 @@ if (vA.w < 0.5) {
   float detail = 1.0 - smoothstep(0.07, 0.2, max(w.x, w.y));
   bool mansard = style < 0.5 && top - base > 11.0 && y > top - fh * 0.95;
   float hi = hash12(id + seed * 1.37);
-  bool lit = hi < litRate;
-  vec3 glassDark = mix(vec3(0.36, 0.26, 0.6), vec3(0.7, 0.46, 0.78), clamp((y - base) / max(top - base, 1.0), 0.0, 1.0));
+  bool lit = hi < litRate * .32;
+  vec3 glassDark = mix(vec3(0.16, 0.26, 0.32), vec3(0.51, 0.65, 0.72), clamp((y - base) / max(top - base, 1.0), 0.0, 1.0));
   vec3 litCol = mix(vec3(1.0, 0.8, 0.5), vec3(1.0, 0.92, 0.72), fract(hi * 13.0));
   vec3 avg = mix(wall, glassDark, 0.35);
 
@@ -203,7 +203,7 @@ if (vA.w < 0.5) {
     col = mix(col, mix(wall, INK, 0.45), box(f, vec2(0.2, 0.84), vec2(0.8, 0.95), w) * 0.6);
   } else if (mansard) {
     // --- Toit mansardé en zinc avec lucarnes ---
-    col = vec3(0.44, 0.38, 0.6);
+    col = vec3(0.29, 0.36, 0.41);
     col *= 0.96 + 0.04 * mix(0.5, smoothstep(0.4, 0.6, fract(u * 1.2)), aa(u * 1.2));
     float dormer = box(f, vec2(0.33, 0.2), vec2(0.67, 0.75), w);
     col = mix(col, lit ? litCol : glassDark, dormer);
@@ -227,7 +227,7 @@ if (vA.w < 0.5) {
     // --- Tour de verre : mur-rideau, reflets du ciel ---
     float win = box(f, vec2(0.04, 0.08), vec2(0.96, 0.96), w);
     float sky = clamp((y - base) / max(top - base, 1.0), 0.0, 1.0);
-    vec3 glass = mix(vec3(0.42, 0.33, 0.72), vec3(0.98, 0.62, 0.72), sky * 0.8);
+    vec3 glass = mix(vec3(0.22, 0.35, 0.44), vec3(0.84, 0.89, 0.93), sky * 0.8);
     float band = smoothstep(0.0, 0.06, abs(fract((u + y * 0.7) * 0.035) - 0.5) - 0.38);
     glass = mix(glass, vec3(1.0, 0.82, 0.86), band * 0.5);
     if (lit) glass = mix(glass, litCol, 0.6);
