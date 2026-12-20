@@ -72,3 +72,39 @@ html,body{background:#101211}
 #hud .dq-wallet .irl-glyph svg{aspect-ratio:1}
 #hud .irl-sheet,#hud .dq-overlay{top:0;padding-top:calc(var(--below) + 12px)}
 #hud:has(.irl-sheet,.dq-overlay) .irl-date{display:flex!important;z-index:30}
+
+/* The gradient reaches the edge. Only the controls are raised. */
+@media (min-width:375px) and (min-height:561px) {
+  body #hud .bottom-bar {
+    bottom:0;
+    height:calc(110px + env(safe-area-inset-bottom,0px));
+    padding-bottom:calc(14px + env(safe-area-inset-bottom,0px));
+  }
+}
+
+/* Installed portrait app: cover the whole viewport, including the status bar.
+   Keep the safe-area offsets on the controls, never on the map or its tint. */
+@media (display-mode:standalone) and (orientation:portrait),
+       (display-mode:fullscreen) and (orientation:portrait) {
+  html:root, html body {
+    height:100%;
+    min-height:100lvh;
+    padding:0;
+  }
+  body #map, body #hud {
+    position:fixed;
+    inset:0;
+    height:auto;
+    min-height:100lvh;
+    padding:0;
+  }
+  body #hud::before {
+    content:"";
+    position:absolute;
+    inset:0 0 auto;
+    height:var(--safe);
+    background:linear-gradient(#05070980,transparent);
+    pointer-events:none;
+    z-index:45;
+  }
+}
