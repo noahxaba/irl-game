@@ -19,6 +19,11 @@ export class AvatarLayer implements CustomLayerInterface {
   private readonly camera = new THREE.Camera();
   private rig: CharacterRig = new ProceduralCharacter();
   private position: LngLat;
+  // Les deux rigs placent leur anneau dans un groupe directement sous la racine.
+  private findMarker(rig:CharacterRig){
+    return rig.object.children.find(g=>g.children.some(o=>o instanceof THREE.Mesh && o.geometry instanceof THREE.RingGeometry));
+  }
+  private marker = this.findMarker(this.rig);
   private heading = 0;
   private speed = 0;
   private dt = 0;
@@ -48,6 +53,7 @@ export class AvatarLayer implements CustomLayerInterface {
     this.scene.remove(this.rig.object);
     this.rig.dispose?.();
     this.rig = rig;
+    this.marker=this.findMarker(rig);
     this.scene.add(rig.object);
   }
 
@@ -70,6 +76,17 @@ export class AvatarLayer implements CustomLayerInterface {
     const s = merc.meterInMercatorCoordinateUnits() * this.displayScale;
 
     // Le perso est agrandi : on anime à sa vitesse "à son échelle" pour que les pieds ne glissent pas.
+    if(this.marker){
+      const alpha=THREE.MathUtils.smoothstep(19.65-this.map.getZoom(),0,1.35);
+      this.marker.visible=alpha>0;
+      for(const child of this.marker.children){
+        if(child instanceof THREE.Mesh && child.material instanceof THREE.MeshBasicMaterial){
+          child.material.transparent=true;
+          child.material.depthWrite=false;
+          child.material.opacity=alpha*.88;
+        }
+      }
+    }
     this.frameDt = this.dt;
     this.rig.update(this.dt, this.speed / this.displayScale);
     this.dt = 0;

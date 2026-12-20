@@ -45,6 +45,7 @@ export class GroundDetail {
   private mask:THREE.CanvasTexture;
   private ways=new Map<number,Path2D>();
   private plazas=new Path2D();
+  private shadows=new Path2D();
   private widthFactor=1;
   private shades:number[][]=[];
   readonly mesh:THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>;
@@ -104,6 +105,7 @@ export class GroundDetail {
     this.shades=[];
     this.ways.clear();
     this.plazas=new Path2D();
+    this.shadows=new Path2D();
   }
   road(points:Pt[],half:number){
     let path=this.ways.get(half);
@@ -117,6 +119,20 @@ export class GroundDetail {
       this.plazas.moveTo(...points[0]);
       for(let i=1;i<points.length;i++)this.plazas.lineTo(...points[i]);
       this.plazas.closePath();
+    }
+  }
+  // Projection au sol selon la direction du soleil (-40,60,30).
+  castWall(points:Pt[],height:number){
+    const h=Math.min(height,50), dx=h*2/3, dz=-h*.5;
+    const limit=this.mesh.scale.x*.51+50;
+    for(let i=0;i<points.length;i++){
+      let [x,z]=points[i], [u,v]=points[(i+1)%points.length];
+      if(Math.min(Math.abs(x),Math.abs(u))>limit || Math.min(Math.abs(z),Math.abs(v))>limit)continue;
+      // Toutes les faces ont la même orientation pour que leur union ne s'annule pas.
+      if((u-x)*dz-(v-z)*dx<0){[x,u]=[u,x];[z,v]=[v,z];}
+      this.shadows.moveTo(x,z); this.shadows.lineTo(u,v);
+      this.shadows.lineTo(u+dx,v+dz); this.shadows.lineTo(x+dx,z+dz);
+      this.shadows.closePath();
     }
   }
   shade(x:number,z:number,r:number){
@@ -146,6 +162,8 @@ export class GroundDetail {
     // Canal bleu du masque : ombres douces intégrées une fois par secteur.
     c.save();
     c.globalCompositeOperation='lighter';
+    c.fillStyle='#00008b';
+    c.fill(this.shadows);
     for(const [x,z,r] of this.shades){
       const a=x+r*.55,b=z-r*.35;
       const gradient=c.createRadialGradient(a,b,0,a,b,r);

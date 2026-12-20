@@ -211,18 +211,22 @@ function pineKind(): Kind {
     new THREE.ConeGeometry(1.2, 2.4, 7).translate(0, 6.3, 0),
   ])!;
   return new Kind([
-    { geo: trunk, mat: toon(0x5a3552), outline: 0.05 },
-    { geo: crown, mat: flat(0xffffff), outline: 0.08, tint: true },
+    { geo: trunk, mat: toon(0x624938) },
+    { geo: crown, mat: new THREE.MeshLambertMaterial({color:0xffffff}), tint: true },
   ], 900);
 }
 
 /** Peupliers élancés. */
 function poplarKind(): Kind {
   const trunk = new THREE.CylinderGeometry(0.16, 0.24, 2.4, 6).translate(0, 1.2, 0);
-  const crown = new THREE.IcosahedronGeometry(1.5, 1).scale(1, 2.6, 1).translate(0, 5.6, 0);
+  const crown = mergeGeometries([
+    new THREE.IcosahedronGeometry(1.45,0).scale(1,1.48,1).translate(0,3.8,0),
+    new THREE.IcosahedronGeometry(1.32,1).scale(.94,1.76,.94).translate(.16,5.75,-.1),
+    new THREE.IcosahedronGeometry(.98,0).scale(1,1.9,1).translate(-.14,7.36,0),
+  ])!;
   return new Kind([
-    { geo: trunk, mat: toon(0x624938), outline: 0.05 },
-    { geo: crown, mat: flat(0xffffff), outline: 0.08, tint: true },
+    { geo: trunk, mat: toon(0x624938) },
+    { geo: crown, mat: new THREE.MeshLambertMaterial({color:0xffffff}), tint: true },
   ], 900);
 }
 
@@ -458,6 +462,9 @@ export class CityDecorLayer implements CustomLayerInterface {
       const r = ringOf(f.outer);
       return { x: Math.round(wx((r.minX + r.maxX) / 2)), z: Math.round(wz((r.minZ + r.maxZ) / 2)), seed: f.seed };
     });
+    for(const f of footprints){
+      if(f.base<.5)this.ground.castWall(f.outer,f.height);
+    }
     const geo = buildingGeometry(footprints);
     this.buildingMesh.geometry.dispose();
     this.buildingMesh.geometry = geo;
@@ -600,7 +607,7 @@ export class CityDecorLayer implements CustomLayerInterface {
             if(seats.some(p=>Math.hypot(p.x-x,p.z-z)<9))continue;
             if(out.lamp.some(p=>Math.hypot(p.m.elements[12]-x,p.m.elements[14]-z)<3))continue;
             seats.push({x,z,angle});
-            put(out.seats,x,0,z,angle,1);
+            put(out.seats,x,0,z,angle,1,1.52,1.25);
             const tx=x-t*2.35,tz=z-c*2.35;
             if(valid(tx,tz) && free(tx,tz,7,'tree')){
               const size=.72+.19*wr(x,z,3);
