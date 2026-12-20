@@ -7,7 +7,7 @@ import type { CustomLayerInterface, Map as MlMap } from 'maplibre-gl';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { distanceMeters, type LngLat } from '../core/geo';
-import { buildingView, buildingGeometry, buildingMaterial, type Footprint } from './buildings';
+import { buildingView, buildingGeometry, buildingMaterial, hasPitchedRoof, type BuildingHint, type Footprint } from './buildings';
 
 /**
  * Mobilier urbain en 3D autour du joueur : arbres (parcs, grandes avenues) et lampadaires.
@@ -26,6 +26,10 @@ const HALF_ROAD: Record<string, number> = {
   motorway: 9, trunk: 9, primary: 7, secondary: 6, tertiary: 5, minor: 3.5, service: 2.25,
 };
 const AVENUES = new Set(['primary', 'secondary', 'tertiary', 'trunk']);
+/** Classes de points d'intérêt OSM qui signalent une boutique ou un café au rez-de-chaussée. */
+const SHOP_POI = new Set(['shop', 'grocery', 'clothing_store', 'bakery', 'butcher', 'restaurant', 'fast_food', 'cafe', 'bar', 'pub', 'beer',
+  'ice_cream', 'pharmacy', 'bank', 'hairdresser', 'jewelry', 'laundry', 'books', 'alcohol_shop', 'florist', 'furniture', 'hardware',
+  'mobile_phone', 'optician', 'shoe', 'toys', 'gift', 'music', 'art_gallery', 'stationery', 'bicycle', 'deli', 'confectionery']);
 const MAJOR = new Set(['primary', 'secondary', 'tertiary', 'trunk', 'motorway']);
 
 type Pt = [number, number]; // x = est, z = sud (mètres)
@@ -477,6 +481,45 @@ export class CityDecorLayer implements CustomLayerInterface {
       for(let i=0;i<id.length;i++)hash=(Math.imul(hash,31)+id.charCodeAt(i))>>>0;
       return hash%99991;
     };
+    // Ce que la carte dit autour des immeubles : zones (habitat, commerce, industrie), commerces et lieux de culte.
+    // Seules les tuiles détaillées comptent : un immeuble garde le même style d'une reconstruction à l'autre.
+    const detailed = (layer: string) => q(layer).filter((f) => {
+      const tile = (f as { tile?: { z: number } }).tile;
+      return !tile || !Number.isFinite(tile.z) || tile.z >= 14;
+    });
+    const zones: Array<{ ring: Ring; cls: string }> = [];
+    for (const f of detailed('landuse')) {
+      const cls = String(f.properties?.class ?? '');
+      if (!cls) continue;
+      const polys = f.geometry.type === 'Polygon' ? [f.geometry.coordinates] : f.geometry.type === 'MultiPolygon' ? f.geometry.coordinates : [];
+      for (const poly of polys) {
+        const outer = (poly as number[][][])[0];
+        if (outer && outer.length >= 3) zones.push({ ring: ringOf(outer.map(local)), cls });
+      }
+    }
+    const spots: Array<{ x: number; z: number; worship: boolean }> = [];
+    for (const f of detailed('poi')) {
+      if (f.geometry.type !== 'Point') continue;
+      const cls = String(f.properties?.class ?? '');
+      const worship = cls === 'place_of_worship';
+      if (!worship && !SHOP_POI.has(cls)) continue;
+      const [x, z] = local(f.geometry.coordinates as number[]);
+      spots.push({ x, z, worship });
+    }
+    const hintFor = (r: Ring): BuildingHint => {
+      const cx = (r.minX + r.maxX) / 2, cz = (r.minZ + r.maxZ) / 2;
+      const cell = (size: number, k: number) => (Math.floor(wx(cx) / size) % 100003) * 0.731 + (Math.floor(wz(cz) / size) % 100019) * 1.917 + k;
+      const hint: BuildingHint = { district: cell(220, 3.1), block: cell(80, 7.7) };
+      for (const zone of zones) if (inRing(zone.ring, cx, cz)) { hint.landuse = zone.cls; break; }
+      for (const s of spots) {
+        // Un commerce est souvent placé sur la façade, juste au bord du contour.
+        if (s.x < r.minX - 3 || s.x > r.maxX + 3 || s.z < r.minZ - 3 || s.z > r.maxZ + 3) continue;
+        if (!inRing(r, s.x, s.z) && !inRing(r, s.x + 2, s.z) && !inRing(r, s.x - 2, s.z) && !inRing(r, s.x, s.z + 2) && !inRing(r, s.x, s.z - 2)) continue;
+        if (s.worship) hint.worship = true;
+        else hint.shop = true;
+      }
+      return hint;
+    };
     for (const f of q('building')) {
       // Contour d'un immeuble décrit aussi par ses « parties » : on ne dessine que les parties (sinon deux murs au même endroit scintillent).
       if (f.properties?.hide_3d) continue;
@@ -503,12 +546,15 @@ export class CityDecorLayer implements CustomLayerInterface {
         const holes = (poly.slice(1) as number[][][]).map((h) => clipRing(h, tb)).filter((h) => h.length >= 3).map((h) => h.map(local));
         const seed=buildingSeed(f.id!=null && f.id!==0 ? 'osm:'+f.id : key);
         if (pts.some((p: Pt) => near(p, 80))) buildings.add(r);
-        const fp: Footprint = { outer: pts, holes, height, base, seed };
+        const hint = hintFor(r);
+        const colour = f.properties?.colour;
+        if (typeof colour === 'string') hint.colour = colour;
+        const fp: Footprint = { outer: pts, holes, height, base, seed, hint };
         seenB.set(key, fp);
         footprints.push(fp);
         // Objets sur le toit (climatisation, cheminées) pour les immeubles assez grands.
         const area = (r.maxX - r.minX) * (r.maxZ - r.minZ);
-        if (area > 60 && near([r.minX, r.minZ], 100)) {
+        if (area > 60 && near([r.minX, r.minZ], 100) && !hasPitchedRoof(fp)) {
           const nProps = Math.min(4, Math.floor(area / 120) + 1);
           for (let i = 0; i < nProps; i++) {
             const px = r.minX + (r.maxX - r.minX) * (0.2 + 0.6 * rand(seed + i * 3));
