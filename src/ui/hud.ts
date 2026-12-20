@@ -25,6 +25,8 @@ export class Hud {
   private readonly portrait = el('div', 'portrait');
   private readonly playerName = el('div', 'player-name', 'Nouveau');
   readonly bottomBar = el('div', 'bottom-bar');
+  /** Menu du personnage (portrait en bas à gauche) : ouvre le créateur. */
+  readonly profileBtn = el('button', 'profile');
   private toastTimer = 0;
 
   constructor(root: HTMLElement) {
@@ -36,7 +38,8 @@ export class Hud {
 
     // Barre du bas : portrait + niveau, bouton d'action, menu.
     const bottom = this.bottomBar;
-    const profile = el('div', 'profile');
+    const profile = this.profileBtn;
+    profile.setAttribute('aria-label', 'Mon personnage');
     const portrait = this.portrait;
     const level = el('div', 'level', '1');
     const name = this.playerName;

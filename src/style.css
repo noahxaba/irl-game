@@ -38,7 +38,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #f3c6d3; col
   padding: 0 14px env(safe-area-inset-bottom); display: flex; align-items: center; justify-content: space-between;
   pointer-events: none; }
 .bottom-bar > * { pointer-events: auto; }
-.profile { position: relative; width: 120px; height: 72px; }
+.profile { position: relative; width: 120px; height: 72px; padding: 0; border: 0; background: none; font: inherit; color: inherit; cursor: pointer; text-align: left; }
 .portrait { position: absolute; left: 0; top: 0; width: 68px; height: 68px; border-radius: 50%; overflow: hidden;
   border: 3px solid var(--violet-deep); box-shadow: 0 3px 0 var(--violet-deep); background: var(--sunset); }
 .portrait svg { width: 100%; height: 100%; display: block; }
@@ -114,6 +114,15 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #f3c6d3; col
 .slider { width: 100%; accent-color: #ff6fa3; height: 28px; }
 .name-input { font: inherit; font-size: 17px; padding: 10px 12px; border: 2px solid var(--violet-deep); border-radius: 12px; background: #fff; color: var(--ink); }
 .creator-footer { display: flex; flex-direction: column; }
+/* Créateur en page à part : boutique floue, personnage cadré de près, panneau en bas. */
+.creator-page { z-index: 40; flex-direction: column; align-items: stretch; pointer-events: auto; background: #1d4552; }
+.studio-stage { position: relative; flex: 1 1 auto; min-height: 0; overflow: hidden; }
+.studio-bg { position: absolute; inset: -24px; width: calc(100% + 48px); height: calc(100% + 48px); object-fit: cover;
+  filter: blur(9px) saturate(1.1) brightness(.9); transform: scale(1.04); }
+.studio-canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: grab; }
+.studio-turn { position: absolute; right: 14px; top: calc(14px + env(safe-area-inset-top)); width: 44px; height: 44px;
+  border-radius: 50%; border: 2px solid #ffffff80; background: #10263299; color: #fff; font-size: 22px; cursor: pointer; }
+.creator-page .creator-panel { max-height: 46%; flex: 0 0 auto; border-radius: 22px 22px 0 0; }
 
 /* Renaissance */
 :root {
@@ -124,7 +133,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #f3c6d3; col
 #map, #map canvas {touch-action:none!important}
 #hud .bottom-bar, #hud .objective, #hud .clock, #hud .toast {pointer-events:none}
 #hud .bottom-bar button {pointer-events:auto}
-#hud .profile {pointer-events:none; transform:scale(.8);transform-origin:left bottom}
+#hud .profile {pointer-events:auto; transform:scale(.8);transform-origin:left bottom}
 #hud .objective {top:calc(12px + env(safe-area-inset-top));left:12px;right:auto;max-width:57vw;
   background:#102632ed;color:white;border:1px solid #ffffff36;box-shadow:0 6px 24px #172d4020;
   border-radius:14px;padding:10px 14px;gap:8px}

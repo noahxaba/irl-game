@@ -2,6 +2,7 @@ import {
   BEARDS, BOTTOMS, CLOTH_COLORS, HAIR_COLORS, HAIR_STYLES, OUTFITS, SKIN_TONES, randomAppearance,
   type Appearance,
 } from '../characters/appearance';
+import { Studio, type Framing } from './studio';
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string) => {
   const e = document.createElement(tag);
@@ -11,8 +12,9 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: 
 };
 
 /**
- * Écran de création du personnage. Le personnage est visible en direct sur la carte,
- * au-dessus du panneau. onChange est appelé à chaque modification.
+ * Écran de création du personnage, en page à part : le personnage est cadré de près,
+ * immobile, dans une boutique floue (Studio) ; le panneau de réglages est en bas.
+ * onChange est appelé à chaque modification (le personnage du jeu suit aussi).
  */
 export function openCreator(
   root: HTMLElement,
@@ -22,9 +24,13 @@ export function openCreator(
 ): Promise<Appearance> {
   return new Promise((resolve) => {
     let a: Appearance = { ...initial };
-    const overlay = el('div', 'creator');
+    const overlay = el('div', 'creator creator-page');
+    const studio = new Studio(a);
     const panel = el('div', 'creator-panel');
-    overlay.append(panel);
+    const turn = el('button', 'studio-turn', '↺');
+    turn.setAttribute('aria-label', 'Remettre de face');
+    turn.addEventListener('click', () => studio.resetTurn());
+    overlay.append(studio.element, turn, panel);
     root.append(overlay);
 
     const tabs = el('div', 'creator-tabs');
@@ -34,6 +40,10 @@ export function openCreator(
 
     const set = <K extends keyof Appearance>(k: K, v: Appearance[K]) => {
       a = { ...a, [k]: v };
+      changed();
+    };
+    const changed = () => {
+      studio.setAppearance(a);
       onChange(a);
     };
 
@@ -93,7 +103,7 @@ export function openCreator(
         const rnd = el('button', 'btn small', '🎲 Aléatoire');
         rnd.addEventListener('click', () => {
           a = randomAppearance(a.name);
-          onChange(a);
+          changed();
           show('Identité');
         });
         return [row('Nom', name), row('Peau', swatches(SKIN_TONES, 'skin')), row('Inspiration', rnd)];
@@ -125,9 +135,11 @@ export function openCreator(
       ],
     };
 
+    const framing: Record<string, Framing> = { Identité: 'buste', Cheveux: 'visage', Visage: 'visage', Corps: 'corps', Tenue: 'corps' };
     const tabButtons: Record<string, HTMLButtonElement> = {};
     const show = (name: string) => {
       body.replaceChildren(...pages[name]());
+      studio.setFraming(framing[name] ?? 'buste');
       Object.entries(tabButtons).forEach(([n, b]) => b.classList.toggle('on', n === name));
     };
     for (const name of Object.keys(pages)) {
@@ -141,6 +153,7 @@ export function openCreator(
     const done = el('button', 'btn primary', firstTime ? 'C’est moi, on y va' : 'Valider');
     done.addEventListener('click', () => {
       if (!a.name) a = { ...a, name: 'Inconnu' };
+      studio.dispose();
       overlay.remove();
       resolve(a);
     });

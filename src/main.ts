@@ -69,7 +69,6 @@ let snapToStreet = true;
 let appearance: Appearance = loadAppearance() ?? DEFAULT_APPEARANCE;
 /** Personnage chargé (stylisé ou détaillé) : il change d'apparence sans être reconstruit. */
 let gltfRig: { applyAppearance(a: Appearance): void } | null = null;
-let previewSpin = false;
 function applyAppearance(a: Appearance): void {
   if (gltfRig) gltfRig.applyAppearance(a);
   else avatar.setRig(new ProceduralCharacter(a));
@@ -83,18 +82,14 @@ const district = new DistrictUI(map, roads, hud.root, () => appearance, look => 
   applyAppearance(next);
 });
 
-/** Ouvre l'écran de création (au premier lancement, ou depuis le menu). */
+/** Ouvre l'écran de création (au premier lancement, ou depuis le portrait en bas à gauche). */
 async function editCharacter(firstTime: boolean): Promise<void> {
   paused = true;
-  previewSpin = true;
-  camera.focusZoom = 20.9;
   hud.bottomBar.style.visibility = 'hidden';
   const before = appearance;
   appearance = await openCreator(hud.root, appearance, applyAppearance, firstTime);
   if (appearance !== before) saveAppearance(appearance);
   applyAppearance(appearance);
-  camera.focusZoom = null;
-  previewSpin = false;
   hud.bottomBar.style.visibility = '';
   paused = false;
 }
@@ -157,11 +152,13 @@ hud.actionBtn.addEventListener('click', async () => {
   if (target) lines.push(`Objectif à ${Math.round(distanceMeters(player.position, target))} m. Suis la flèche en haut de l’écran.`);
   await hud.screen('Missions', lines, ['Fermer']);
 });
+hud.profileBtn.addEventListener('click', () => {
+  if (!paused) void editCharacter(false);
+});
 hud.menuBtn.addEventListener('click', async () => {
-  const c = await hud.screen('Menu', [`Renaissance v0.7 · build ${BUILD_ID}`], ['Reprendre', 'Mon personnage', 'Me téléporter à ma position (GPS)', 'Recommencer l’histoire']);
-  if (c === 1) await editCharacter(false);
-  if (c === 2) await teleportToGps();
-  if (c === 3) {
+  const c = await hud.screen('Menu', [`Renaissance v0.7 · build ${BUILD_ID}`], ['Reprendre', 'Me téléporter à ma position (GPS)', 'Recommencer l’histoire']);
+  if (c === 1) await teleportToGps();
+  if (c === 2) {
     resetSave();
     location.reload();
   }
@@ -232,7 +229,6 @@ function tick(now: number): void {
     joystick.reset();
     player.stop();
   }
-  if (previewSpin) player.heading = (player.heading + dt * 40) % 360;
   const moving = player.speed > 0.3;
   avatar.setPose(player.position, player.heading, player.speed, dt, player.turnRate);
   decor.follow(player.position, camera.bearing);

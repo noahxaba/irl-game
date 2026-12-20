@@ -260,7 +260,11 @@ export class StylizedCharacter implements CharacterRig {
         float lum = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
         // Modelé atténué : peau lisse et nette, façon dessin animé.
         diffuseColor.rgb = uSkin * mix(1.0, clamp(0.55 + lum * 1.9, 0.6, 1.25), 0.45);
-        if (${GLSL_ZONES.beard}) diffuseColor.rgb = mix(diffuseColor.rgb, uStubble * 0.8, uStubbleK);`,
+        // Barbe légère : zone aux bords fondus (pas de découpe nette sur la peau).
+        float bw = smoothstep(uBrowY - 0.05, uBrowY - 0.075, vBind.y) * smoothstep(uHeadY - 0.08, uHeadY - 0.06, vBind.y)
+          * smoothstep(uHeadZ + 0.015, uHeadZ + 0.045, vBind.z) * smoothstep(0.08, 0.06, abs(vBind.x))
+          * (1.0 - smoothstep(0.035, 0.02, abs(vBind.x)) * smoothstep(uBrowY - 0.095, uBrowY - 0.1, vBind.y) * smoothstep(uBrowY - 0.125, uBrowY - 0.115, vBind.y));
+        diffuseColor.rgb = mix(diffuseColor.rgb, uStubble * 0.8, uStubbleK * bw);`,
       );
       stylize(sh, 0.3);
     };
@@ -381,7 +385,7 @@ export class StylizedCharacter implements CharacterRig {
     this.driver?.measure();
     (this.skinU.uSkin.value as THREE.Color).set(a.skin);
     (this.skinU.uStubble.value as THREE.Color).set(a.hairColor);
-    this.skinU.uStubbleK.value = a.beard === 'legere' ? 0.45 : 0;
+    this.skinU.uStubbleK.value = a.beard === 'legere' ? 0.4 : 0;
     this.beardU.uOn.value = a.beard === 'pleine' ? 1 : 0;
     for (const m of this.beardMeshes) m.visible = a.beard === 'pleine';
     (this.beardU.uColor.value as THREE.Color).set(a.hairColor).multiplyScalar(0.9);
