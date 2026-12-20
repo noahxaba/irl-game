@@ -63,6 +63,10 @@ export class Player {
     }
   }
 
+  stop(): void {
+    this.currentSpeed = this.turnRate = this.velocity.east = this.velocity.north = 0;
+  }
+
   teleport(p: LngLat): void {
     this.position = { ...p };
     this.velocity.east = this.velocity.north = 0;
