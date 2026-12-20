@@ -14,6 +14,7 @@ export class Radar{
   private pins:HTMLButtonElement[]=[];
   private arrow=document.createElement('div');
   private origin:LngLat|null=null;
+  private overview:LngLat|null=null;
   private dirty=true;
   private built=-Infinity;
   private last='';
@@ -27,6 +28,16 @@ export class Radar{
     root.append(this.panel);
     this.base.width=this.base.height=span*density;
     this.map.on('sourcedata',e=>{if(e.sourceId==='osm' && e.isSourceLoaded)this.dirty=true;});
+    // Charger la vue du dessus pendant l'affiche, avant la première image de suivi.
+    // Les tuiles derrière le joueur n'appartiennent plus à la vue 3D après le zoom.
+    this.map.jumpTo({zoom:16.5,pitch:0});
+    this.map.once('load',()=>{
+      const center=this.map.getCenter();
+      if(this.map.querySourceFeatures('osm',{sourceLayer:'transportation'}).length){
+        this.overview={lng:center.lng,lat:center.lat};
+        this.bake(this.overview);
+      }
+    });
     this.panel.hidden=true;
   }
   private bake(p:LngLat){
@@ -93,7 +104,8 @@ export class Radar{
     const w=this.panel.clientWidth,h=this.panel.clientHeight;
     if(!w||!h)return;
     const elapsed=performance.now()-this.built;
-    if(!this.origin||distanceMeters(this.origin,p)>100||(this.dirty&&elapsed>3500))this.bake(p);
+    if(this.overview&&distanceMeters(this.overview,p)>105)this.overview=null;
+    if(!this.overview&&(!this.origin||distanceMeters(this.origin,p)>100||(this.dirty&&elapsed>3500)))this.bake(p);
     const z=Math.max(w/575,Math.min(w/360,h/196)),dx=(p.lng-this.origin!.lng)*this.ratio,dy=(this.origin!.lat-p.lat)*111320;
     const dpr=Math.min(devicePixelRatio,2);
     const signature=[w,h,Math.round(dx*4),Math.round(dy*4),target,sites.length,dpr].join('/');
