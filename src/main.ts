@@ -46,6 +46,7 @@ const controls = new TouchControls(document.getElementById('map')!, hud.root, {
     return distanceMeters(player.position, p) < 400 ? p : null;
   },
   route: (from, to) => roads.route(from, to),
+  screen: (p) => map.project([p.lng, p.lat]),
   player: () => player.position,
   bearing: () => camera.bearing,
   showTarget: (p) => {
