@@ -24,6 +24,7 @@
         inset: 0;
       }
       html.ios-game #hud {
+        height:var(--controls-height, 100%);
         --safe: var(--app-top, env(safe-area-inset-top, 0px));
       }
       /* Match the SVG's own 480:1000 viewport even when dvh differs from the HUD. */
@@ -38,15 +39,6 @@
       html.ios-game:has(.irl-intro), html.ios-game:has(.irl-intro) body {
         background-color:#27244f;
       }
-      /* Blend only when iOS owns the strip above the game. */
-      html.ios-inset #map::after {
-        content:"";
-        position:absolute;
-        inset:0 0 auto;
-        height:32px;
-        background:linear-gradient(#a6bbc3,rgba(166,187,195,0));
-        pointer-events:none;
-      }
     </style>
     <script>
       // iPhone Home Screen may already exclude the status bar from innerHeight.
@@ -56,7 +48,7 @@
         probe.style.cssText = 'position:fixed;visibility:hidden;pointer-events:none;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)';
         function fitGame() {
           if (!document.body || innerWidth > innerHeight || !innerHeight) {
-            root.classList.remove('ios-game','ios-inset');
+            root.classList.remove('ios-game');
             return;
           }
           root.classList.add('ios-game');
@@ -67,16 +59,43 @@
           probe.remove();
           const viewport = window.visualViewport;
           const visible = viewport && viewport.scale === 1 ? Math.round(viewport.height) : innerHeight;
-          const height = visible < innerHeight && innerHeight - visible <= 100 ? visible : innerHeight;
-          const gap = screen.height - height;
-          root.classList.toggle('ios-inset', gap >= 18 && gap <= 100);
+          // Never clamp the WebGL surface to the smaller visual viewport.
+          // Keep the accepted intro and controls inside the visible area.
+          const height = Math.max(innerHeight, visible);
+          const controls = visible < innerHeight && innerHeight - visible <= 100 ? visible : height;
+          const gap = screen.height - controls;
+          root.style.setProperty('--controls-height', controls + 'px');
           // Keep the notch inset on edge-to-edge displays and on keyboard resize.
           const insetByOS = top > 0 && Math.abs(screen.width - innerWidth) <= 1 &&
             (Math.abs(gap - top) <= 2 || Math.abs(gap - top - bottom) <= 2);
           root.style.setProperty('--app-top', (insetByOS ? 0 : top) + 'px');
           root.style.setProperty('--app-height', height + 'px');
         }
-        document.addEventListener('DOMContentLoaded', fitGame, {once:true});
+        // Report actual CSS pixels on the device, without collecting any data.
+        function measureDisplay() {
+          const label = document.querySelector('#hud .irl-version');
+          const canvas = document.querySelector('#map canvas.maplibregl-canvas');
+          if (!label || !canvas) return;
+          const scene = Math.round(canvas.getBoundingClientRect().height);
+          const visible = Math.round(window.visualViewport?.height || innerHeight);
+          const line = 'Écran ' + screen.height + ' · Fenêtre ' + innerHeight +
+            ' · Visible ' + visible + ' · Jeu ' + scene;
+          let output = label.querySelector('[data-display]');
+          if (!output) {
+            output = document.createElement('span');
+            output.dataset.display = 'true';
+            output.style.cssText = 'display:block;margin-top:5px;color:#ddd';
+            label.appendChild(output);
+          }
+          if (output.textContent !== line) output.textContent = line;
+        }
+        document.addEventListener('DOMContentLoaded', () => {
+          fitGame();
+          const hud = document.getElementById('hud');
+          new MutationObserver(measureDisplay).observe(hud, {childList:true, subtree:true});
+          new ResizeObserver(measureDisplay).observe(document.getElementById('map'));
+          measureDisplay();
+        }, {once:true});
         window.visualViewport?.addEventListener('resize', () => requestAnimationFrame(fitGame));
         for (const event of ['pageshow', 'resize', 'orientationchange']) {
           window.addEventListener(event, () => requestAnimationFrame(fitGame));
