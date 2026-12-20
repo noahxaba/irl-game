@@ -4,7 +4,8 @@ import { bearingDeg, distanceMeters, type LngLat } from '../core/geo';
  * Déplacement sans joystick.
  * - Toucher la carte (appui bref) : le personnage s'y rend en suivant les rues.
  * - Garder le doigt appuyé : il avance vers le doigt, et continue tant que le doigt reste posé.
- *   La direction est figée dans le monde : la caméra peut tourner derrière lui sans le faire tourner en rond.
+ *   Pendant l'appui, la caméra suit sa position sans pivoter : ce qu'on voit reste ce qu'on dirige.
+ *   Elle se replace derrière lui une fois le doigt levé.
  * - Deux doigts : pincer pour zoomer, tourner pour pivoter la vue.
  * Clavier (ZQSD / flèches) et clic droit pour regarder restent disponibles sur ordinateur.
  */
@@ -15,6 +16,8 @@ export interface TouchWorld {
   pick(x: number, y: number): LngLat | null;
   /** Itinéraire par les rues (sans le point de départ). */
   route?(from: LngLat, to: LngLat): LngLat[] | null;
+  /** Point de l'écran où se trouve un lieu de la carte. */
+  screen?(p: LngLat): { x: number; y: number };
   /** Position actuelle du joueur. */
   player(): LngLat;
   /** Orientation actuelle de la caméra (degrés). */
@@ -36,6 +39,10 @@ export class TouchControls {
   tilt = 0;
   zoom = 0;
   recenter = false;
+  /** Doigt posé qui dirige le personnage : la caméra ne pivote pas pendant ce temps. */
+  get steering(): boolean { return this.holdHeading !== null || (this.first?.hold ?? false); }
+  /** Cap à viser pour la caméra pendant un trajet : un point situé un peu plus loin sur l'itinéraire. */
+  travelBearing: number | null = null;
   /** Deux doigts posés (ou clic droit) : l'utilisateur règle la vue lui-même. */
   get looking(): boolean { return this.second !== null || this.lookId !== null; }
 
@@ -109,7 +116,6 @@ export class TouchControls {
       if (!a || e.pointerId !== a.id) return;
       a.x = e.clientX; a.y = e.clientY;
       if (!a.hold && Math.hypot(a.x - a.sx, a.y - a.sy) > TAP_SLOP) this.startHold();
-      if (a.hold) this.aimHold();
     });
     const end = (e: PointerEvent) => {
       if (e.pointerId === this.lookId) { this.lookId = null; return; }
@@ -140,6 +146,9 @@ export class TouchControls {
   tick(): void {
     const a = this.first;
     if (a && !a.hold && !this.second && performance.now() - a.t > TAP_MS) this.startHold();
+    // La caméra ne tourne pas pendant l'appui : le point sous le doigt garde la même direction
+    // par rapport au personnage, on peut donc le relire à chaque image sans effet de spirale.
+    else if (a?.hold && !this.second) this.aimHold();
   }
 
   private setRunning(on: boolean): void {
@@ -158,7 +167,7 @@ export class TouchControls {
     this.aimHold();
   }
 
-  /** Cap vers le point de la carte sous le doigt, calculé seulement quand le doigt bouge. */
+  /** Cap vers le point de la carte sous le doigt. */
   private aimHold(): void {
     const a = this.first;
     if (!a || this.second) return;
@@ -168,8 +177,9 @@ export class TouchControls {
     const p = this.world.pick(a.x, a.y);
     if (p && distanceMeters(here, p) > 1.2) {
       this.holdHeading = bearingDeg(here, p);
-      // Doigt tout près du personnage : marche ; plus loin : course.
-      this.holdPush = distanceMeters(here, p) < 6 ? 0.45 : HOLD_RUN;
+      // Doigt tout près du personnage à l'écran : marche ; plus loin : course.
+      const s = this.world.screen?.(here);
+      this.holdPush = s && Math.hypot(a.x - s.x, a.y - s.y) < 70 ? 0.45 : HOLD_RUN;
     } else if (!p) {
       // Sans carte (labo) : direction depuis le bas-centre de l'écran.
       const dx = a.x - innerWidth / 2, dy = a.y - innerHeight * 0.62;
@@ -196,6 +206,7 @@ export class TouchControls {
   }
 
   private clearPath(): void {
+    this.travelBearing = null;
     if (!this.path.length) return;
     this.path = [];
     this.world.showTarget?.(null);
@@ -230,12 +241,29 @@ export class TouchControls {
       if (d > this.lastDist - 0.02) this.stuck += dt; else this.stuck = 0;
       this.lastDist = d;
       if (this.stuck > 1.2) break;
+      this.travelBearing = this.lookAhead(position, 12);
       // Ralentir en arrivant.
       const push = lastPoint ? Math.min(PATH_RUN, 0.2 + d / 8) : PATH_RUN;
       return { heading: bearingDeg(position, next), push };
     }
     this.clearPath();
     return null;
+  }
+
+  /** Cap vers le point de l'itinéraire situé `ahead` mètres plus loin : la caméra anticipe les virages. */
+  private lookAhead(position: LngLat, ahead: number): number | null {
+    let from = position, left = ahead;
+    for (const q of this.path) {
+      const d = distanceMeters(from, q);
+      if (d >= left) {
+        const t = left / d;
+        const p = { lng: from.lng + (q.lng - from.lng) * t, lat: from.lat + (q.lat - from.lat) * t };
+        return bearingDeg(position, p);
+      }
+      left -= d;
+      from = q;
+    }
+    return distanceMeters(position, from) > 3 ? bearingDeg(position, from) : null;
   }
 
   reset(): void {
