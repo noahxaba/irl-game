@@ -1,6 +1,5 @@
 import {StreetSpace,setStreetSpace,postIndex,type Seat} from './streetSpace';
 import { GroundDetail } from './surfaces';
-import { Walkers } from './walkers';
 import * as maplibregl from 'maplibre-gl';
 import type { CustomLayerInterface, Map as MlMap } from 'maplibre-gl';
 import * as THREE from 'three';
@@ -314,7 +313,6 @@ export class CityDecorLayer implements CustomLayerInterface {
   private map!: MlMap;
   private renderer!: THREE.WebGLRenderer;
   private readonly scene = new THREE.Scene();
-  private walkers = new Walkers(this.scene);
   private readonly ground = new GroundDetail();
   private readonly camera = new THREE.Camera();
   private readonly trees = roundTreeKind();
@@ -510,7 +508,6 @@ export class CityDecorLayer implements CustomLayerInterface {
     this.buildingMesh.geometry = geo;
 
     // --- Rues : arbres d'alignement, lampadaires, voitures garées, marquages ---
-    this.walkers.begin();
     const roads = streets.filter((f) => HALF_ROAD[f.properties?.class as string] !== undefined && f.properties?.brunnel !== 'tunnel');
     // Carrefours : extrémités de lignes partagées par au moins 3 tronçons.
     const space = new StreetSpace();
@@ -546,10 +543,6 @@ export class CityDecorLayer implements CustomLayerInterface {
           const k = (d - cum[i - 1]) / len;
           return { x: ax + (bx - ax) * k, z: az + (bz - az) * k, dx: (bx - ax) / len, dz: (bz - az) / len };
         };
-        if (cls !== 'motorway' && cls !== 'trunk') {
-          this.walkers.offer(at,total,half,endKey(pts[0])+':'+endKey(pts[pts.length-1]),
-            (x,z)=>buildings.hits(x,z,.55));
-        }
         const startJ = (ends.get(endKey(pts[0])) ?? 0) >= 3;
         const endJ = (ends.get(endKey(pts[pts.length - 1])) ?? 0) >= 3;
         // Passages piétons près des carrefours.
@@ -679,7 +672,6 @@ export class CityDecorLayer implements CustomLayerInterface {
     }
     this.ground.mesh.visible=streets.length>0;
     this.ground.finish(covered?coverage:null);
-    this.walkers.finish();
     this.trees.set(out.tree);
     this.pines.set(out.pine);
     this.poplars.set(out.poplar);
@@ -722,7 +714,6 @@ export class CityDecorLayer implements CustomLayerInterface {
     buildingView.uHoleR.value=Math.min(w*.53,h*.36)*Math.min(1,Math.max(0,(pitch-23)/20))*zoomFactor;
     const reach=pitch<30 ? 0 : Math.min(34, 9*Math.tan(pitch*Math.PI/180));
     for (const k of [this.trees,this.pines,this.poplars]) k.clearView(px,pz,fx,fz,reach);
-    this.walkers.update(now);
     this.renderer.resetState();
     this.renderer.render(this.scene, this.camera);
   }
