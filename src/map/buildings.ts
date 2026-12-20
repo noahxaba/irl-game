@@ -109,12 +109,15 @@ export function buildingGeometry(list: Footprint[]): THREE.BufferGeometry {
         u += Math.ceil(len / st.bay + 1) * st.bay;
       }
     });
+    // Les coordonnées de toiture partent du coin de l'emprise, jamais du joueur.
+    let roofX=Infinity, roofZ=Infinity;
+    for(const [x,z] of b.outer){roofX=Math.min(roofX,x);roofZ=Math.min(roofZ,z);}
     const outer = clean(b.outer).map(([x, z]) => new THREE.Vector2(x, z));
     const holes = b.holes.map((h) => clean(h).map(([x, z]) => new THREE.Vector2(x, z))).filter((h) => h.length >= 3);
     if (outer.length < 3) continue;
     const all = [...outer, ...holes.flat()];
     for (const tri of THREE.ShapeUtils.triangulateShape(outer, holes))
-      for (const i of tri) v(all[i].x, top, all[i].y, 0, 1, 0, st.roof, 0, 0, 0, 1);
+      for (const i of tri) v(all[i].x, top, all[i].y, 0, 1, 0, st.roof, all[i].x-roofX, all[i].y-roofZ, 0, 1);
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
@@ -138,7 +141,7 @@ export const buildingView = {
 };
 
 const FRAG_HEAD = /* glsl */ `
-varying vec4 vA; varying vec4 vB; varying vec4 vC; varying vec3 vPos;
+varying vec4 vA; flat varying vec4 vB; flat varying vec4 vC; varying vec3 vPos;
 uniform vec2 uPlayer; uniform vec2 uForward; uniform vec2 uHolePx; uniform float uHoleR;
 vec3 winGlow = vec3(0.0);
 float hash12(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
@@ -184,11 +187,12 @@ if (vA.w < 0.5) {
   vec2 cell = vec2(u / bay, fy);
   vec2 f = fract(cell);
   vec2 id = floor(cell);
-  vec2 w = fwidth(cell) * 0.9;
+  // Dérivées continues même à la séparation entre commerces et étages.
+  vec2 w = max(vec2(.0001),vec2(fwidth(u)/bay,fwidth(y)/(groundZone ? gh : fh))*.75);
   // Au loin, le détail se fond dans une teinte moyenne au lieu de fourmiller.
   float detail = 1.0 - smoothstep(0.07, 0.2, max(w.x, w.y));
   bool mansard = style < 0.5 && top - base > 11.0 && y > top - fh * 0.95;
-  float hi = hash12(id + seed * 1.37);
+  float hi = hash12(id + floor(seed + .5) * 1.37);
   bool lit = hi < litRate * .32;
   vec3 glassDark = mix(vec3(0.16, 0.26, 0.32), vec3(0.51, 0.65, 0.72), clamp((y - base) / max(top - base, 1.0), 0.0, 1.0));
   vec3 litCol = mix(vec3(1.0, 0.8, 0.5), vec3(1.0, 0.92, 0.72), fract(hi * 13.0));
@@ -220,7 +224,7 @@ if (vA.w < 0.5) {
     float frame = box(f, vec2(0.26, 0.16), vec2(0.74, 0.9), w);
     col = mix(col, wall * 0.84, frame);
     vec3 glass = lit ? litCol : glassDark;
-    float refl = smoothstep(0.12, 0.04, abs(f.x - 0.3 - (1.0 - f.y) * 0.5)) * (lit ? 0.0 : 0.3) * detail;
+    float refl = (1.0 - smoothstep(0.04, 0.12, abs(f.x - 0.3 - (1.0 - f.y) * 0.5))) * (lit ? 0.0 : 0.3) * detail;
     col = mix(col, mix(glass, vec3(1.0, 0.8, 0.9), refl), win);
     winGlow += lit ? litCol * 0.55 * win : vec3(0.0);
     float balcony = (abs(id.y - 1.0) < 0.5 || abs(id.y - 4.0) < 0.5) ? 1.0 : 0.0;
@@ -263,14 +267,14 @@ if (vA.w < 0.5) {
   col *= mix(0.72, 1.0, smoothstep(0.0, 3.0, y - base));
   // Contours encrés : arêtes verticales et haut des murs, épaisseur constante à l'écran.
   float dt = min(t, len - t);
-  float inkV = 1.0 - smoothstep(0.0, fwidth(dt) * 1.6, dt);
+  float inkV = 1.0 - smoothstep(0.0, max(0.001, fwidth(dt) * 1.35), dt);
   float dTop = top - y;
-  float inkT = 1.0 - smoothstep(0.0, fwidth(dTop) * 1.8, dTop);
+  float inkT = 1.0 - smoothstep(0.0, max(0.001, fwidth(dTop) * 1.5), dTop);
   col = mix(col, INK, max(inkV, inkT) * 0.85);
   diffuseColor.rgb = col;
 } else {
   // Toit : légère variation en grandes dalles, qui s'efface au loin.
-  vec2 c = vPos.xz / 3.0;
+  vec2 c = vA.xy / 3.0;
   vec2 w = fwidth(c);
   float detail = 1.0 - smoothstep(0.06, 0.16, max(w.x, w.y));
   float tile = hash12(floor(c) + vC.w);
@@ -283,7 +287,7 @@ export function buildingMaterial(): THREE.MeshToonMaterial {
   m.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, buildingView);
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute vec4 aA; attribute vec4 aB; attribute vec4 aC;\nvarying vec4 vA; varying vec4 vB; varying vec4 vC; varying vec3 vPos;')
+      .replace('#include <common>', '#include <common>\nattribute vec4 aA; attribute vec4 aB; attribute vec4 aC;\nvarying vec4 vA; flat varying vec4 vB; flat varying vec4 vC; varying vec3 vPos;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvA = aA; vB = aB; vC = aC; vPos = position;')
       // Deux murs au même endroit (parties d'un même immeuble) : le plus haut passe devant, sans clignoter.
       .replace('#include <project_vertex>', '#include <project_vertex>\ngl_Position.z -= min(aB.x, 80.0) * 1.0e-7 * gl_Position.w;');

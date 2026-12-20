@@ -1,3 +1,4 @@
+import { GroundDetail } from './surfaces';
 import { Walkers } from './walkers';
 import * as maplibregl from 'maplibre-gl';
 import type { CustomLayerInterface, Map as MlMap } from 'maplibre-gl';
@@ -15,7 +16,7 @@ import { buildingView, buildingGeometry, buildingMaterial, type Footprint } from
 
 const RADIUS = 420; // mètres autour du joueur (arbres, lampadaires, voitures)
 const BUILDING_RADIUS = 750;
-const REBUILD_DISTANCE = 200;
+const REBUILD_DISTANCE = 125;
 const MAX_TREES = 2500;
 const MAX_LAMPS = 900;
 
@@ -267,6 +268,7 @@ export class CityDecorLayer implements CustomLayerInterface {
   private renderer!: THREE.WebGLRenderer;
   private readonly scene = new THREE.Scene();
   private walkers = new Walkers(this.scene);
+  private readonly ground = new GroundDetail();
   private readonly camera = new THREE.Camera();
   private readonly trees = roundTreeKind();
   private readonly pines = pineKind();
@@ -287,7 +289,7 @@ export class CityDecorLayer implements CustomLayerInterface {
     this.center = start;
     this.buildingMesh.frustumCulled = false;
     for (const k of [this.trees, this.pines, this.poplars, this.bushes, this.lamps, this.stripes, this.roofProps]) this.scene.add(k.group);
-    this.scene.add(this.buildingMesh);
+    this.scene.add(this.ground.mesh, this.buildingMesh);
     this.scene.add(new THREE.HemisphereLight(0xfff6df, 0x7787a0, 1.6));
     const sun = new THREE.DirectionalLight(0xffe6bc, 2.2);
     sun.position.set(-40, 60, 30);
@@ -308,12 +310,16 @@ export class CityDecorLayer implements CustomLayerInterface {
     // De nouvelles tuiles arrivent : on replace les objets (au plus une fois par seconde).
     // Seulement quand une nouvelle tuile de données arrive (et non à chaque événement de la carte).
     map.on('sourcedata', (e) => {
-      if (e.sourceId === 'osm' && e.isSourceLoaded && (e as { tile?: unknown }).tile) this.dirty = true;
+      if (e.sourceId === 'osm' && (e as { tile?: unknown }).tile) this.dirty = true;
     });
   }
 
   private rebuild(): void {
-    const o = this.center;
+    // Origine fixe par secteur. Un nouveau lot de données ne décale plus le décor.
+    const center = maplibregl.MercatorCoordinate.fromLngLat([this.center.lng,this.center.lat],0);
+    const grid = 64 / 40075016.686;
+    const snap = (v:number)=>Math.round(v/grid)*grid;
+    const o = new maplibregl.MercatorCoordinate(snap(center.x),snap(center.y),0).toLngLat();
     const om = maplibregl.MercatorCoordinate.fromLngLat([o.lng, o.lat], 0);
     const unit = om.meterInMercatorCoordinateUnits();
     // Repère « monde » fixe (mètres à l'équateur), indépendant de la position du joueur :
@@ -330,9 +336,17 @@ export class CityDecorLayer implements CustomLayerInterface {
     // Hasard stable attaché au monde (et non au joueur) : un objet reste identique d'une reconstruction à l'autre.
     const wr = (x: number, z: number, k: number) => rand((Math.round(wx(x)) % 100003) * 0.731 + (Math.round(wz(z)) % 100019) * 1.917 + k * 13.1);
 
+    this.ground.begin(om.x*W,om.y*W,unit*W);
+    const streets=q('transportation');
+    for(const f of streets){
+      const g=f.geometry;
+      const polys=g.type==='Polygon'?[g.coordinates]:g.type==='MultiPolygon'?g.coordinates:[];
+      for(const poly of polys) this.ground.plaza((poly as number[][][]).map(r=>r.map(local)));
+    }
+
     const taken = new Set<string>();
     const free = (x: number, z: number, cell: number, tag = '') => {
-      const k = `${tag}${cell}:${Math.round(x / cell)},${Math.round(z / cell)}`;
+      const k = `${tag}${cell}:${Math.round(wx(x) / cell)},${Math.round(wz(z) / cell)}`;
       if (taken.has(k)) return false;
       taken.add(k);
       return true;
@@ -366,7 +380,7 @@ export class CityDecorLayer implements CustomLayerInterface {
         if (!pts.some((p: Pt) => near(p, BUILDING_RADIUS - RADIUS))) continue;
         const r = ringOf(pts);
         // Même emprise et même base = même volume (doublon de tuile ou partie superposée) : on garde le plus haut, une seule fois.
-        const key = `${Math.round(r.minX * 2)},${Math.round(r.minZ * 2)},${Math.round(r.maxX * 2)},${Math.round(r.maxZ * 2)},${Math.round(base)}`;
+        const key = `${Math.round(wx(r.minX) * 2)},${Math.round(wz(r.minZ) * 2)},${Math.round(wx(r.maxX) * 2)},${Math.round(wz(r.maxZ) * 2)},${Math.round(base)}`;
         const prev = seenB.get(key);
         if (prev) {
           prev.height = Math.max(prev.height, height);
@@ -406,10 +420,10 @@ export class CityDecorLayer implements CustomLayerInterface {
 
     // --- Rues : arbres d'alignement, lampadaires, voitures garées, marquages ---
     this.walkers.begin();
-    const roads = q('transportation').filter((f) => HALF_ROAD[f.properties?.class as string] !== undefined && f.properties?.brunnel !== 'tunnel');
+    const roads = streets.filter((f) => HALF_ROAD[f.properties?.class as string] !== undefined && f.properties?.brunnel !== 'tunnel');
     // Carrefours : extrémités de lignes partagées par au moins 3 tronçons.
     const ends = new Map<string, number>();
-    const endKey = (p: Pt) => `${Math.round(p[0])},${Math.round(p[1])}`;
+    const endKey = (p: Pt) => `${Math.round(wx(p[0]))},${Math.round(wz(p[1]))}`;
     const linesOf = (f: (typeof roads)[number]) =>
       (f.geometry.type === 'LineString' ? [f.geometry.coordinates] : f.geometry.type === 'MultiLineString' ? f.geometry.coordinates : []) as number[][][];
     for (const f of roads)
@@ -426,6 +440,7 @@ export class CityDecorLayer implements CustomLayerInterface {
       for (const line of linesOf(f)) {
         const pts = line.map(local);
         if (pts.length < 2) continue;
+        this.ground.road(pts,half);
         let total = 0;
         const cum = [0];
         for (let i = 1; i < pts.length; i++) cum.push((total += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1])));
@@ -516,6 +531,7 @@ export class CityDecorLayer implements CustomLayerInterface {
       }
     }
 
+    this.ground.finish();
     this.walkers.finish();
     this.trees.set(out.tree);
     this.pines.set(out.pine);
@@ -529,7 +545,7 @@ export class CityDecorLayer implements CustomLayerInterface {
 
   render(_gl: WebGLRenderingContext | WebGL2RenderingContext, options: maplibregl.CustomRenderMethodInput): void {
     const now = performance.now();
-    if (this.dirty && now - this.lastBuild > 1500) {
+    if (this.dirty && now - this.lastBuild > 1500 && (!this.origin || this.map.isSourceLoaded('osm') || now - this.lastBuild > 4500)) {
       this.dirty = false;
       this.lastBuild = now;
       this.rebuild();

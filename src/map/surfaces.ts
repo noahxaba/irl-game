@@ -1,28 +1,130 @@
+import * as THREE from 'three';
 import type {Map as CityMap} from 'maplibre-gl';
 
-// Petites textures répétables, calculées une seule fois, sans ressources distantes.
-function texture(rgb:number[], grain:number, paving=false): ImageData {
-  const size=128;
-  const image=new ImageData(size,size);
-  let seed=812;
-  const rand=()=> (seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296;
-  for(let y=0;y<size;y++) for(let x=0;x<size;x++){
-    const row=y>>5, u=(x+32*(row%2))%128;
-    const seam=paving && (u%64===0 || y%32===0);
-    const rim=paving && (u%64===1 || y%32===1);
-    const tone=grain*(rand()+rand()-1)+(paving? Math.sin(row*7+(u>>6)*4)*4 : 0);
-    const k=4*(x+y*size);
-    for(let i=0;i<3;i++) image.data[k+i]=rgb[i]+tone+(seam?-27:rim?12:0);
-    image.data[k+3]=255;
-  }
-  return image;
-}
 export function installSurfaces(map:CityMap):void {
-  map.addImage('irl-pierre',texture([207,195,174],10,true));
-  map.addImage('irl-bitume',texture([74,82,91],20));
-  map.addImage('irl-granit',texture([180,177,167],11,true));
-  map.setPaintProperty('pedestrian-areas','fill-pattern','irl-pierre');
-  map.setPaintProperty('roads','line-pattern','irl-bitume');
-  map.setPaintProperty('sidewalks','line-pattern','irl-granit');
+  // Couleurs de fond vectorielles. Les détails sont dessinés par GroundDetail.
   map.setPaintProperty('street-names','text-opacity',['interpolate',['linear'],['zoom'],17,1,19,0]);
+}
+
+type Pt = [number,number];
+const SIZE = 1536;
+const SPAN = 768; // mètres Mercator, soit ~505 m à Paris
+const PERIOD = 8;
+
+// Rouge : grain. Vert : joints, chanfrein et variation par dalle.
+// Les mipmaps sont générées après la combinaison des motifs, avant l'échantillonnage.
+function materials() {
+  const size=512;
+  const data=new Uint8Array(size*size*4);
+  let seed=812;
+  const random=()=> (seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296;
+  const stone=Array.from({length:128},()=>24*(random()-.5));
+  for(let y=0;y<size;y++) for(let x=0;x<size;x++){
+    const row=y>>5, u=(x+32*(row%2))%size;
+    const seam=Math.min(u%64,y%32);
+    const k=4*(y*size+x);
+    data[k]=Math.round(128+118*(random()+random()-1));
+    data[k+1]=Math.round(128+stone[row*8+(u>>6)]+(seam===0?-93:seam===1?-31:seam===2?45:0));
+    data[k+3]=255;
+  }
+  const tex=new THREE.DataTexture(data,size,size);
+  tex.wrapS=tex.wrapT=THREE.RepeatWrapping;
+  tex.generateMipmaps=true;
+  tex.minFilter=THREE.LinearMipmapLinearFilter;
+  tex.magFilter=THREE.LinearFilter;
+  tex.anisotropy=4;
+  tex.needsUpdate=true;
+  return tex;
+}
+
+// Le masque indique uniquement la matière. Les UV restent sur la même grille
+// géographique, y compris après un changement de tuile ou d'origine Three.js.
+export class GroundDetail {
+  private canvas=document.createElement('canvas');
+  private ctx:CanvasRenderingContext2D;
+  private mask:THREE.CanvasTexture;
+  private ways=new Map<number,Path2D>();
+  private plazas=new Path2D();
+  readonly mesh:THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>;
+  constructor(){
+    this.canvas.width=this.canvas.height=SIZE;
+    this.ctx=this.canvas.getContext('2d',{alpha:false})!;
+    this.mask=new THREE.CanvasTexture(this.canvas);
+    this.mask.flipY=false;
+    const mat=new THREE.ShaderMaterial({
+      depthTest:false,depthWrite:false,side:THREE.DoubleSide,
+      blending:THREE.CustomBlending,blendSrc:THREE.SrcAlphaFactor,blendDst:THREE.OneMinusSrcAlphaFactor,
+      uniforms:{maskMap:{value:this.mask},grainMap:{value:materials()},repeats:{value:SPAN/PERIOD}},
+      vertexShader:`
+        varying vec2 ground;
+        void main(){
+          ground=vec2(uv.x,1.0-uv.y);
+          gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);
+        }`,
+      fragmentShader:`
+        varying vec2 ground;
+        uniform sampler2D maskMap,grainMap;
+        uniform float repeats;
+        void main(){
+          vec2 uvWorld=ground*repeats;
+          vec2 kind=texture2D(maskMap,ground).rg;
+          vec2 sampleFine=texture2D(grainMap,uvWorld).rg-.5;
+          float coarse=texture2D(grainMap,uvWorld*.25).r-.5;
+          float grain=.14*sampleFine.r+.075*coarse;
+          float stone=sampleFine.g*.56+grain*.58;
+          float detail=dot(kind,vec2(grain,stone));
+          vec2 edge=min(ground,1.0-ground);
+          float fade=smoothstep(.0,.08,min(edge.x,edge.y));
+          gl_FragColor=vec4(vec3(step(0.,detail)),abs(detail)*fade);
+        }`
+    });
+    this.mesh=new THREE.Mesh(new THREE.PlaneGeometry(1,1).rotateX(-Math.PI/2),mat);
+    // Mélanger une seule fois au fond MapLibre avant les objets opaques, sans toucher à la profondeur.
+    this.mesh.renderOrder=-1000;
+    this.mesh.frustumCulled=false;
+  }
+
+  begin(worldX:number,worldZ:number,scale:number){
+    const snap=(v:number)=>Math.round(v/32)*32;
+    const dx=(snap(worldX)-worldX)/scale,dz=(snap(worldZ)-worldZ)/scale;
+    const width=SPAN/scale, pixels=SIZE/width;
+    this.mesh.position.set(dx,0,dz);
+    this.mesh.scale.set(width,1,width);
+    this.ctx.setTransform(pixels,0,0,pixels,SIZE/2-dx*pixels,SIZE/2-dz*pixels);
+    this.ways.clear();
+    this.plazas=new Path2D();
+  }
+  road(points:Pt[],half:number){
+    let path=this.ways.get(half);
+    if(!path){path=new Path2D();this.ways.set(half,path);}
+    path.moveTo(...points[0]);
+    for(let i=1;i<points.length;i++)path.lineTo(...points[i]);
+  }
+  plaza(rings:Pt[][]){
+    for(const points of rings){
+      if(points.length<3) continue;
+      this.plazas.moveTo(...points[0]);
+      for(let i=1;i<points.length;i++)this.plazas.lineTo(...points[i]);
+      this.plazas.closePath();
+    }
+  }
+  finish(){
+    const c=this.ctx;
+    c.save();
+    c.resetTransform();
+    c.fillStyle='#000';
+    c.fillRect(0,0,SIZE,SIZE);
+    c.restore();
+    c.lineJoin=c.lineCap='round';
+    for(const [color,extra] of [['#00ff00',5],['#000000',.8],['#ff0000',0]] as const){
+      c.strokeStyle=color;
+      for(const [half,path] of this.ways){
+        c.lineWidth=2*half+extra;
+        c.stroke(path);
+      }
+    }
+    c.fillStyle='#00ff00';
+    c.fill(this.plazas);
+    this.mask.needsUpdate=true;
+  }
 }
