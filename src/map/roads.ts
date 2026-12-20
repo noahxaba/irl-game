@@ -1,3 +1,4 @@
+import {seatContact} from './streetSpace';
 import * as maplibregl from 'maplibre-gl';
 import type { Map as MlMap } from 'maplibre-gl';
 import { distanceMeters, type LngLat } from '../core/geo';
@@ -172,6 +173,13 @@ export class RoadNetwork implements Navigator {
     // Ne jamais enfermer le joueur si une tuile apparaît sous ses pieds.
     const inside = (rings: Area[], a:number, b:number) =>
       inArea(rings[0],a,b) && !rings.some((r,i) => i>0 && inArea(r,a,b));
+    if(seatContact(this.map,this.om,px,pz,x,z)){
+      const open=(a:number,b:number)=>!seatContact(this.map,this.om,px,pz,a,b) &&
+        !this.walls.some(r=>inside(r,a,b));
+      if(x!==px && open(x,pz))return this.toLngLat(x,pz);
+      if(z!==pz && open(px,z))return this.toLngLat(px,z);
+      return from;
+    }
     const hit = this.walls.find(r => inside(r,x,z) && !inside(r,px,pz));
     if (!hit) return to;
     let best = Infinity, tx = px, tz = pz;
@@ -186,7 +194,7 @@ export class RoadNetwork implements Navigator {
       const slide=((x-px)*dx+(z-pz)*dz)/len;
       tx=px+slide*dx; tz=pz+slide*dz;
     }
-    return this.walls.some(r=>inside(r,tx,tz) && !inside(r,px,pz)) ? from : this.toLngLat(tx,tz);
+    return seatContact(this.map,this.om,px,pz,tx,tz) || this.walls.some(r=>inside(r,tx,tz) && !inside(r,px,pz)) ? from : this.toLngLat(tx,tz);
   }
 
   /** Point de rue le plus proche (après une téléportation), ou null si rien autour. */

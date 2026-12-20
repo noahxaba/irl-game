@@ -70,6 +70,9 @@ const clean = (r: Array<[number, number]>) => {
 
 export function buildingGeometry(list: Footprint[]): THREE.BufferGeometry {
   const pos: number[] = [], nor: number[] = [], col: number[] = [], a1: number[] = [], a2: number[] = [], a3: number[] = [];
+  const fabric=['#ad4536','#26756e','#285075','#c4853a'].map(c=>new THREE.Color(c));
+  const edge=new THREE.Color('#f5e1bf');
+  const iron=new THREE.Color('#344047');
   for (const b of list) {
     const st = styleFor(b);
     const top = b.height, y0 = b.base;
@@ -106,6 +109,40 @@ export function buildingGeometry(list: Footprint[]): THREE.BufferGeometry {
         v(ax, y0, az, nx, 0, nz, c, u0, 0, len, 0);
         v(bx, top, bz, nx, 0, nz, c, u0 + len, len, len, 0);
         v(ax, top, az, nx, 0, nz, c, u0, 0, len, 0);
+        // Les saillies utilisent le même matériau et la même découpe de caméra que le mur.
+        if(ri===0 && len>3.5 && y0<.1 && Math.hypot((ax+bx)/2,(az+bz)/2)<220){
+          const dx=(bx-ax)/len, dz=(bz-az)/len;
+          const band=(low:number,high:number,front:number,back:number,color:THREE.Color,kind=2)=>{
+            const normalY=front-back;
+            const inv=1/Math.hypot(high-low,normalY);
+            const push=(d:number,y:number,offset:number)=>{
+              v(ax+dx*d+nx*offset,y,az+dz*d+nz*offset,
+                nx*(high-low)*inv,normalY*inv,nz*(high-low)*inv,color,d,offset,len,kind);
+            };
+            push(.14,low,front);push(len-.14,low,front);push(len-.14,high,back);
+            push(.14,low,front);push(len-.14,high,back);push(.14,high,back);
+          };
+          const lip=(y:number,width:number)=>{
+            band(y,y+.16,width,width,edge);
+            band(y+.16,y+.16,width,0,edge);
+            band(y,y,0,width,iron);
+          };
+          const shopHeight=Math.max(st.floor*1.25,3.6);
+          if(st.awning>=0){
+            band(shopHeight*.66,shopHeight*.84,1.12,.01,fabric[st.awning],3);
+            band(shopHeight*.60,shopHeight*.66,1.12,1.12,fabric[st.awning],3);
+            lip(shopHeight-.1,.22);
+          }
+          if(top>8 && st.style!==1){
+            lip(top-.13,.27);
+            const balcony=shopHeight+st.floor*1.12;
+            if(st.style===0 && top>balcony+3){
+              lip(balcony,.79);
+              band(balcony+.17,balcony+1.05,.74,.74,iron,4);
+              band(balcony+1.05,balcony+1.13,.77,.77,iron);
+            }
+          }
+        }
         u += Math.ceil(len / st.bay + 1) * st.bay;
       }
     });
@@ -202,9 +239,15 @@ if (vA.w < 0.5) {
     // --- Commerces : vitrine éclairée, store rayé, socle sombre ---
     float shop = box(f, vec2(0.07, 0.06), vec2(0.93, 0.6), w);
     float door = step(0.82, fract(hi * 7.0));
-    vec3 shopCol = door > 0.5 ? vec3(0.32, 0.2, 0.42) : litCol;
+    // Vitrages en retrait, montants, reflets obliques et éclairage intérieur.
+    vec3 shopCol = mix(vec3(.045,.085,.11),vec3(.29,.42,.46),f.y);
+    float sheen=1.0-smoothstep(.04,.16,abs(f.x-.23-f.y*.52));
+    shopCol += vec3(.16,.19,.19)*sheen*detail;
+    shopCol=mix(shopCol,litCol*.78,step(.55,hi)*(1.0-door)*.65);
+    float mull=1.0-smoothstep(.012,.024+w.x,abs(f.x-.5));
+    shopCol*=1.0-.82*mull*detail;
     col = mix(wall * 0.82, shopCol, shop);
-    winGlow += shopCol * 0.5 * shop * (1.0 - door);
+    winGlow += shopCol * 0.15 * shop * (1.0 - door);
     float awnMask = smoothstep(0.6 - w.y, 0.6 + w.y, f.y) * (1.0 - smoothstep(0.8 - w.y, 0.8 + w.y, f.y));
     float stripes = mix(0.5, smoothstep(0.42, 0.58, fract(u * 0.9)), aa(u * 0.9));
     vec3 aw = mix(awningColor(awn), vec3(1.0, 0.95, 0.9), stripes * 0.85);
@@ -224,6 +267,9 @@ if (vA.w < 0.5) {
     float frame = box(f, vec2(0.26, 0.16), vec2(0.74, 0.9), w);
     col = mix(col, wall * 0.84, frame);
     vec3 glass = lit ? litCol : glassDark;
+    float crossbar=min(abs(f.x-.5),abs(f.y-.64));
+    glass *= .52 + .48*smoothstep(.009,.021+max(w.x,w.y),crossbar);
+    glass *= .68 + .32*smoothstep(.0,.13,min(f.x-.3,.86-f.y));
     float refl = (1.0 - smoothstep(0.04, 0.12, abs(f.x - 0.3 - (1.0 - f.y) * 0.5))) * (lit ? 0.0 : 0.3) * detail;
     col = mix(col, mix(glass, vec3(1.0, 0.8, 0.9), refl), win);
     winGlow += lit ? litCol * 0.55 * win : vec3(0.0);
@@ -272,6 +318,16 @@ if (vA.w < 0.5) {
   float inkT = 1.0 - smoothstep(0.0, max(0.001, fwidth(dTop) * 1.5), dTop);
   col = mix(col, INK, max(inkV, inkT) * 0.85);
   diffuseColor.rgb = col;
+} else if(vA.w > 1.5) {
+  if(vA.w > 3.5){
+    float rail=vA.x*4.4;
+    float show=aa(rail);
+    if(show<.35 || fract(rail)>.18)discard;
+  } else if(vA.w > 2.5) {
+    float fabricU=vA.x*1.65;
+    float stripe=mix(.5,smoothstep(.43,.50,fract(fabricU)),aa(fabricU));
+    diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.93,.81,.62),.82*stripe);
+  }
 } else {
   // Toit : légère variation en grandes dalles, qui s'efface au loin.
   vec2 c = vA.xy / 3.0;

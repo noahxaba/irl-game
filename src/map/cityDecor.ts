@@ -1,3 +1,4 @@
+import {StreetSpace,setStreetSpace,type Seat} from './streetSpace';
 import { GroundDetail } from './surfaces';
 import { Walkers } from './walkers';
 import * as maplibregl from 'maplibre-gl';
@@ -145,18 +146,60 @@ const WHITE = new THREE.Color(1, 1, 1);
 
 const flat = (c: number) => Object.assign(toon(c), { flatShading: true });
 
-/** Feuillus ronds (platanes). */
+// Branches fourchues et bouquets de feuilles. Une géométrie partagée par espèce.
 function roundTreeKind(): Kind {
-  const trunk = new THREE.CylinderGeometry(0.22, 0.34, 3.2, 6).translate(0, 1.6, 0);
-  const crown = mergeGeometries([
-    new THREE.IcosahedronGeometry(2.6, 0).scale(1, 1.05, 1).translate(0, 4.8, 0),
-    new THREE.IcosahedronGeometry(1.9, 0).translate(0.6, 6.4, -0.3),
-    new THREE.IcosahedronGeometry(1.6, 0).translate(-1.3, 5.6, 0.7),
-  ])!;
+  const wood=[new THREE.CylinderGeometry(.15,.27,3,7).translate(0,1.5,0)];
+  const foliage:THREE.BufferGeometry[]=[];
+  for(let i=0;i<6;i++){
+    const a=i*2.4, x=Math.cos(a), z=Math.sin(a);
+    const y=4.05+.39*i, r=i===5?.26:1.55;
+    const axis=new THREE.Vector3(x*r,y-2.1,z*r);
+    const limb=new THREE.CylinderGeometry(.065,.14,axis.length(),5,1,true);
+    limb.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0,1,0),axis.clone().normalize()));
+    limb.translate(axis.x*.5,2.1+axis.y*.5,axis.z*.5);
+    wood.push(limb);
+    const ball=new THREE.IcosahedronGeometry(i===5?1.95:1.6,i===5?1:0);
+    ball.scale(1.05,.86,1).rotateY(a).translate(x*r,y,z*r);
+    const p=ball.getAttribute('position');
+    const colors:number[]=[];
+    for(let n=0;n<p.count;n++){
+      const light=.48+.105*(p.getY(n)-2.5)+.12*rand(i*39+Math.floor(n/3));
+      colors.push(light,light*.99,light*.87);
+    }
+    ball.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
+    foliage.push(ball);
+  }
   return new Kind([
-    { geo: trunk, mat: toon(0x624938), outline: 0.05 },
-    { geo: crown, mat: flat(0xffffff), outline: 0.09, tint: true },
+    {geo:mergeGeometries(wood)!,mat:new THREE.MeshLambertMaterial({color:0x684a34})},
+    {geo:mergeGeometries(foliage)!,mat:new THREE.MeshLambertMaterial({vertexColors:true}),tint:true},
   ], MAX_TREES);
+}
+
+// Banc à lattes de bois, deux jardinières en pierre et fleurs.
+function seatKind():Kind{
+  const parts:THREE.BufferGeometry[]=[];
+  function box(w:number,h:number,d:number,x:number,y:number,z:number,color:number){
+    const g=new THREE.BoxGeometry(w,h,d).translate(x,y,z);
+    const c=new THREE.Color(color), attr=[];
+    for(let j=0;j<g.getAttribute('position').count;j++)attr.push(c.r,c.g,c.b);
+    g.setAttribute('color',new THREE.Float32BufferAttribute(attr,3));
+    parts.push(g);
+  }
+  for(const side of [-1,1]){
+    box(.12,.48,.68,.94*side,.24,0,0x263e43);
+    box(.1,.67,.09,.94*side,.83,-.31,0x263e43);
+    const x=1.73*side;
+    box(.83,.64,.84,x,.32,0,0xb7aa8d);
+    box(.94,.12,.94,x,.67,0,0xe8d8ba);
+    box(.82,.22,.82,x,.81,0,0x527346);
+    for(let j=0;j<6;j++){
+      const t=j*2.4;
+      box(.19,.16+rand(j)*.16,.19,x+.31*Math.cos(t),.95,.31*Math.sin(t),[0xe86a50,0xffc549,0xfff1de][j%3]);
+    }
+  }
+  for(let i=0;i<4;i++) box(2.56,.105,.15,0,.53,.27-.18*i,0xb76e38);
+  for(let i=0;i<3;i++) box(2.56,.14,.105,0,.74+.17*i,-.29,0xcf8448);
+  return new Kind([{geo:mergeGeometries(parts)!,mat:new THREE.MeshLambertMaterial({vertexColors:true})}],100);
 }
 
 /** Conifères en étages. */
@@ -219,7 +262,7 @@ function roofPropKind(): Kind {
   return new Kind([{ geo, mat: toon(0xffffff), outline: 0.03, tint: true }], 3000);
 }
 
-const LEAVES = ['#659268','#86a357','#547e60','#a3ac57','#789556','#c5853f'].map((c) => new THREE.Color(c));
+const LEAVES = ['#628954','#a4b958','#517a4f','#92aa52','#7b9d46','#c89241'].map((c) => new THREE.Color(c));
 const PINES = ['#326458','#3d7360','#2f544c'].map((c) => new THREE.Color(c));
 const BUSHES = ['#71964f','#618553','#567d52','#7b9b5b'].map((c) => new THREE.Color(c));
 const ROOF_PROPS = ['#e9d6e6', '#bfa6c9', '#8d6f9e', '#d7b9c4'].map((c) => new THREE.Color(c));
@@ -275,6 +318,7 @@ export class CityDecorLayer implements CustomLayerInterface {
   private readonly poplars = poplarKind();
   private readonly bushes = bushKind();
   private readonly lamps = lampKind();
+  private readonly seats = seatKind();
   private readonly stripes = stripeKind();
   private readonly roofProps = roofPropKind();
   private readonly buildingMesh = new THREE.Mesh(new THREE.BufferGeometry(), buildingMaterial());
@@ -288,7 +332,7 @@ export class CityDecorLayer implements CustomLayerInterface {
   constructor(start: LngLat) {
     this.center = start;
     this.buildingMesh.frustumCulled = false;
-    for (const k of [this.trees, this.pines, this.poplars, this.bushes, this.lamps, this.stripes, this.roofProps]) this.scene.add(k.group);
+    for (const k of [this.trees, this.pines, this.poplars, this.bushes, this.lamps, this.seats, this.stripes, this.roofProps]) this.scene.add(k.group);
     this.scene.add(this.ground.mesh, this.buildingMesh);
     this.scene.add(new THREE.HemisphereLight(0xfff6df, 0x7787a0, 1.6));
     const sun = new THREE.DirectionalLight(0xffe6bc, 2.2);
@@ -352,7 +396,7 @@ export class CityDecorLayer implements CustomLayerInterface {
       return true;
     };
     type Item = { m: THREE.Matrix4; c?: THREE.Color };
-    const out = { tree: [] as Item[], pine: [] as Item[], poplar: [] as Item[], bush: [] as Item[], lamp: [] as Item[], stripe: [] as Item[], prop: [] as Item[] };
+    const out = { seats: [] as Item[], tree: [] as Item[], pine: [] as Item[], poplar: [] as Item[], bush: [] as Item[], lamp: [] as Item[], stripe: [] as Item[], prop: [] as Item[] };
     const pos = new THREE.Vector3(), quat = new THREE.Quaternion(), scl = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
     const put = (list: Item[], x: number, y: number, z: number, angle: number, sx: number, sy = sx, sz = sx, c?: THREE.Color) => {
       list.push({ m: new THREE.Matrix4().compose(pos.set(x, y, z), quat.setFromAxisAngle(up, angle), scl.set(sx, sy, sz)), c });
@@ -422,6 +466,7 @@ export class CityDecorLayer implements CustomLayerInterface {
     this.walkers.begin();
     const roads = streets.filter((f) => HALF_ROAD[f.properties?.class as string] !== undefined && f.properties?.brunnel !== 'tunnel');
     // Carrefours : extrémités de lignes partagées par au moins 3 tronçons.
+    const space = new StreetSpace();
     const ends = new Map<string, number>();
     const endKey = (p: Pt) => `${Math.round(wx(p[0]))},${Math.round(wz(p[1]))}`;
     const linesOf = (f: (typeof roads)[number]) =>
@@ -429,6 +474,7 @@ export class CityDecorLayer implements CustomLayerInterface {
     for (const f of roads)
       for (const line of linesOf(f)) {
         if (line.length < 2) continue;
+        space.add(line.map(local),HALF_ROAD[f.properties?.class as string]);
         for (const p of [local(line[0]), local(line[line.length - 1])]) ends.set(endKey(p), (ends.get(endKey(p)) ?? 0) + 1);
       }
 
@@ -486,7 +532,7 @@ export class CityDecorLayer implements CustomLayerInterface {
             const lampHere = cls !== 'service' && (avenue ? (i + (side > 0 ? 0 : 1)) % 2 === 0 : side === 1 && i % 1 === 0);
             const off = half + (lampHere ? 0.6 : 1.8);
             const x = p.x + nx * off * side, z = p.z + nz * off * side;
-            if (buildings.hits(x, z, 0.8)) continue;
+            if (buildings.hits(x, z, 0.8) || space.hits(x,z,.24)) continue;
             if (lampHere) {
               if (free(x, z, 8, 'lamp')) put(out.lamp, x, 0, z, Math.atan2(-nx * side, -nz * side), 1);
             } else if (avenue && free(x, z, 6, 'tree')) {
@@ -531,6 +577,45 @@ export class CityDecorLayer implements CustomLayerInterface {
       }
     }
 
+    // Sur les grandes places, réserver une bande libre au centre et le long des axes.
+    const seats:Seat[]=[];
+    const gap=30;
+    for(const f of streets){
+      const shape=f.geometry;
+      const polys=shape.type==='Polygon'?[shape.coordinates]:shape.type==='MultiPolygon'?shape.coordinates:[];
+      for(const poly of polys){
+        const rings=(poly as number[][][]).map(r=>ringOf(r.map(local)));
+        const outer=rings[0];
+        if(!outer || Math.min(outer.maxX-outer.minX,outer.maxZ-outer.minZ)<14)continue;
+        const valid=(x:number,z:number)=>inRing(outer,x,z) && !rings.slice(1).some(r=>inRing(r,x,z))
+          && !buildings.hits(x,z,1.4) && !space.hits(x,z,3);
+        const maxX=wx(Math.min(outer.maxX,220)),maxZ=wz(Math.min(outer.maxZ,220));
+        for(let gx=Math.ceil(wx(Math.max(outer.minX,-220))/gap);gx*gap<=maxX;gx++)
+          for(let gz=Math.ceil(wz(Math.max(outer.minZ,-220))/gap);gz*gap<=maxZ;gz++){
+            const x=(gx*gap/W-om.x)/unit,z=(gz*gap/W-om.y)/unit;
+            if(seats.length>=100 || !valid(x,z) || wr(x,z,8)<.36)continue;
+            const angle=wr(x,z,2)<.5 ? Math.PI/2 : 0;
+            const c=Math.cos(angle),t=Math.sin(angle);
+            if(!valid(x-3*c,z+3*t)||!valid(x+3*c,z-3*t))continue;
+            if(seats.some(p=>Math.hypot(p.x-x,p.z-z)<9))continue;
+            if(out.lamp.some(p=>Math.hypot(p.m.elements[12]-x,p.m.elements[14]-z)<3))continue;
+            seats.push({x,z,angle});
+            put(out.seats,x,0,z,angle,1);
+            const tx=x-t*2.35,tz=z-c*2.35;
+            if(valid(tx,tz) && free(tx,tz,7,'tree')){
+              const size=.72+.19*wr(x,z,3);
+              put(out.tree,tx,0,tz,wr(x,z,5)*6.28,size,size,size,pick(LEAVES,wr(x,z,7)));
+            }
+          }
+      }
+    }
+    setStreetSpace(this.map,{x:om.x,y:om.y,unit,seats});
+    this.seats.set(out.seats);
+    for(const tree of [...out.tree,...out.pine,...out.poplar]){
+      const e=tree.m.elements;
+      this.ground.shade(e[12],e[14],e[5]*3.1);
+    }
+    for(const seat of seats)this.ground.shade(seat.x,seat.z,1.65);
     this.ground.finish();
     this.walkers.finish();
     this.trees.set(out.tree);

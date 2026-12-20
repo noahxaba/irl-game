@@ -46,6 +46,7 @@ export class GroundDetail {
   private ways=new Map<number,Path2D>();
   private plazas=new Path2D();
   private widthFactor=1;
+  private shades:number[][]=[];
   readonly mesh:THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>;
   constructor(){
     this.canvas.width=this.canvas.height=SIZE;
@@ -70,7 +71,8 @@ export class GroundDetail {
         uniform float repeats;
         void main(){
           vec2 uvWorld=ground*repeats;
-          vec2 kind=texture2D(maskMap,ground).rg;
+          vec3 surface=texture2D(maskMap,ground).rgb;
+          vec2 kind=surface.rg;
           float joint=texture2D(grainMap,uvWorld).g-.5;
           float fine=texture2D(grainMap,uvWorld*2.0).r-.5;
           float coarse=texture2D(grainMap,uvWorld*.5).r-.5;
@@ -79,7 +81,7 @@ export class GroundDetail {
           float footprint=max(length(dFdx(uvWorld)),length(dFdy(uvWorld)))*16.;
           float resolution=1.-smoothstep(.10,.31,footprint);
           float stone=joint*.67*resolution+grain*.38;
-          float detail=dot(kind,vec2(grain,stone));
+          float detail=dot(kind,vec2(grain,stone))-.32*surface.b;
           vec2 edge=min(ground,1.0-ground);
           float fade=smoothstep(.0,.08,min(edge.x,edge.y));
           gl_FragColor=vec4(vec3(step(0.,detail)),abs(detail)*fade);
@@ -99,6 +101,7 @@ export class GroundDetail {
     this.mesh.position.set(dx,0,dz);
     this.mesh.scale.set(width,1,width);
     this.ctx.setTransform(pixels,0,0,pixels,SIZE/2-dx*pixels,SIZE/2-dz*pixels);
+    this.shades=[];
     this.ways.clear();
     this.plazas=new Path2D();
   }
@@ -115,6 +118,10 @@ export class GroundDetail {
       for(let i=1;i<points.length;i++)this.plazas.lineTo(...points[i]);
       this.plazas.closePath();
     }
+  }
+  shade(x:number,z:number,r:number){
+    const limit=this.mesh.scale.x*.51;
+    if(Math.abs(x)<limit && Math.abs(z)<limit)this.shades.push([x,z,r]);
   }
   finish(){
     const c=this.ctx;
@@ -136,6 +143,21 @@ export class GroundDetail {
         c.stroke(path);
       }
     }
+    // Canal bleu du masque : ombres douces intégrées une fois par secteur.
+    c.save();
+    c.globalCompositeOperation='lighter';
+    for(const [x,z,r] of this.shades){
+      const a=x+r*.55,b=z-r*.35;
+      const gradient=c.createRadialGradient(a,b,0,a,b,r);
+      gradient.addColorStop(0,'#0000ca');
+      gradient.addColorStop(.58,'#000092');
+      gradient.addColorStop(1,'#000000');
+      c.fillStyle=gradient;
+      c.fillRect(a-r,b-r,2*r,2*r);
+      c.fillStyle='#00008a';
+      c.beginPath();c.arc(x,z,.49,0,Math.PI*2);c.fill();
+    }
+    c.restore();
     this.mask.needsUpdate=true;
   }
 }
