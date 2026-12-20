@@ -2,11 +2,7 @@ import * as maplibregl from 'maplibre-gl';
 import type { Map as MlMap } from 'maplibre-gl';
 import { distanceMeters, type LngLat } from '../core/geo';
 
-/**
- * Réseau de rues autour du joueur, tiré des données OSM chargées par la carte.
- * Sert à guider le déplacement : le personnage suit la rue où il se trouve et ne peut pas en sortir
- * (chaussée + trottoirs, chemins piétons, places).
- */
+// Rues pour le départ, emprises des bâtiments pour les collisions.
 
 /** Demi-largeur praticable (m) : chaussée + trottoir. Mêmes largeurs que style.ts. */
 const HALF_WALK: Record<string, number> = {
@@ -15,8 +11,6 @@ const HALF_WALK: Record<string, number> = {
 const RADIUS = 600;
 const REBUILD_DISTANCE = 150;
 const CELL = 40;
-/** Angle max (°) entre le doigt et la rue pour que le personnage s'aligne sur la rue. */
-const SNAP_ANGLE = 45;
 
 type Area = { pts: Array<[number, number]>; minX: number; minZ: number; maxX: number; maxZ: number };
 
@@ -35,16 +29,12 @@ function inArea(a: Area, x: number, z: number): boolean {
 type Seg = { ax: number; az: number; bx: number; bz: number; dx: number; dz: number; len: number; half: number };
 
 export interface Navigator {
-  /** Direction réellement suivie : celle de la rue si le doigt pointe à peu près dans son sens. */
-  guide(p: LngLat, targetHeading: number): number;
-  /** Position finale après un pas : reste dans les rues (glisse le long du bord). */
   constrain(from: LngLat, to: LngLat): LngLat;
 }
 
 export class RoadNetwork implements Navigator {
   private segs: Seg[] = [];
-  /** Places et zones piétonnes : on y circule librement. */
-  private areas: Area[] = [];
+  private walls: Area[][] = [];
   private grid = new Map<string, number[]>();
   private origin: LngLat | null = null;
   private om = { x: 0, y: 0, unit: 1 };
@@ -93,7 +83,7 @@ export class RoadNetwork implements Navigator {
     const segs: Seg[] = [];
     const grid = new Map<string, number[]>();
     const seen = new Set<string>();
-    const areas: Area[] = [];
+
     const local = (c: number[]): [number, number] => {
       const m = maplibregl.MercatorCoordinate.fromLngLat([c[0], c[1]], 0);
       return [(m.x - newOm.x) / newOm.unit, (m.y - newOm.y) / newOm.unit];
@@ -103,20 +93,6 @@ export class RoadNetwork implements Navigator {
       const half = cls === 'path' && f.properties?.subclass === 'pedestrian' ? 5 : HALF_WALK[cls];
       if (half === undefined || f.properties?.brunnel === 'tunnel') continue;
       const g = f.geometry;
-      if (g.type === 'Polygon' || g.type === 'MultiPolygon') {
-        // Les places piétonnes sont des polygones : toute leur surface est praticable.
-        const polys = g.type === 'Polygon' ? [g.coordinates] : g.coordinates;
-        for (const poly of polys) {
-          const pts = (poly[0] as number[][]).map(local);
-          let minX = Infinity, minZ = Infinity, maxX = -Infinity, maxZ = -Infinity;
-          for (const [x, z] of pts) {
-            minX = Math.min(minX, x); maxX = Math.max(maxX, x); minZ = Math.min(minZ, z); maxZ = Math.max(maxZ, z);
-          }
-          if (maxX < -RADIUS || minX > RADIUS || maxZ < -RADIUS || minZ > RADIUS) continue;
-          areas.push({ pts, minX, minZ, maxX, maxZ });
-        }
-        continue;
-      }
       const lines = g.type === 'LineString' ? [g.coordinates] : g.type === 'MultiLineString' ? g.coordinates : [];
       for (const line of lines) {
         const pts = (line as number[][]).map(local);
@@ -144,7 +120,26 @@ export class RoadNetwork implements Navigator {
     }
     if (!segs.length) return; // tuiles pas encore là : on garde l'ancien réseau
     this.segs = segs;
-    this.areas = areas;
+    const walls: Area[][] = [];
+    for (const f of this.map.querySourceFeatures('osm', {sourceLayer:'building'})) {
+      if (Number(f.properties?.render_min_height || 0) > 2) continue;
+      const g = f.geometry;
+      const polygons = g.type === 'Polygon' ? [g.coordinates] : g.type === 'MultiPolygon' ? g.coordinates : [];
+      for (const poly of polygons) {
+        const rings = poly.map(ring => {
+          const pts = ring.map(local);
+          let minX=Infinity,minZ=Infinity,maxX=-Infinity,maxZ=-Infinity;
+          for (const [x,z] of pts) {
+            minX=Math.min(minX,x); minZ=Math.min(minZ,z);
+            maxX=Math.max(maxX,x); maxZ=Math.max(maxZ,z);
+          }
+          return {pts,minX,minZ,maxX,maxZ};
+        });
+        const a = rings[0];
+        if (a && a.minX<350 && a.maxX>-350 && a.minZ<350 && a.maxZ>-350) walls.push(rings);
+      }
+    }
+    this.walls = walls;
     this.grid = grid;
     this.om = newOm;
     this.origin = o;
@@ -170,42 +165,28 @@ export class RoadNetwork implements Navigator {
     return res;
   }
 
-  guide(p: LngLat, target: number): number {
-    if (!this.ready) return target;
-    const [x, z] = this.toLocal(p);
-    // Sur une place, on va où on veut.
-    if (this.areas.some((a) => inArea(a, x, z))) return target;
-    let best = target;
-    let bestDiff = SNAP_ANGLE;
-    for (const c of this.around(x, z)) {
-      if (c.out > 1) continue;
-      // Sens de la rue (x = est, z = sud) → cap (0 = nord).
-      const h = (Math.atan2(c.s.dx, -c.s.dz) * 180) / Math.PI;
-      for (const dir of [h, h + 180]) {
-        const diff = Math.abs(((target - dir + 540) % 360) - 180);
-        if (diff < bestDiff) {
-          bestDiff = diff;
-          best = (dir + 360) % 360;
-        }
-      }
-    }
-    return best;
-  }
-
   constrain(from: LngLat, to: LngLat): LngLat {
     if (!this.ready) return to;
-    const [x, z] = this.toLocal(to);
-    if (this.areas.some((a) => inArea(a, x, z))) return to;
-    let best: { px: number; pz: number; d: number; out: number; s: Seg } | null = null;
-    for (const c of this.around(x, z, 40)) if (!best || c.out < best.out) best = c;
-    if (!best || best.out <= 0) return to;
-    if (best.out > 30) return to; // loin de tout (données manquantes) : on ne bloque pas
-    // Hors des rues : on glisse le long du bord le plus proche.
-    const k = best.s.half / best.d;
-    const nx = best.px + (x - best.px) * k;
-    const nz = best.pz + (z - best.pz) * k;
-    void from;
-    return this.toLngLat(nx, nz);
+    const [x,z] = this.toLocal(to);
+    const [px,pz] = this.toLocal(from);
+    // Ne jamais enfermer le joueur si une tuile apparaît sous ses pieds.
+    const inside = (rings: Area[], a:number, b:number) =>
+      inArea(rings[0],a,b) && !rings.some((r,i) => i>0 && inArea(r,a,b));
+    const hit = this.walls.find(r => inside(r,x,z) && !inside(r,px,pz));
+    if (!hit) return to;
+    let best = Infinity, tx = px, tz = pz;
+    for (const {pts} of hit) for (let i=1;i<pts.length;i++) {
+      const [a,b]=pts[i-1], dx=pts[i][0]-a, dz=pts[i][1]-b;
+      const len=dx*dx+dz*dz;
+      if (!len) continue;
+      const t=Math.max(0,Math.min(1,((px-a)*dx+(pz-b)*dz)/len));
+      const d=(px-a-t*dx)**2+(pz-b-t*dz)**2;
+      if (d>=best) continue;
+      best=d;
+      const slide=((x-px)*dx+(z-pz)*dz)/len;
+      tx=px+slide*dx; tz=pz+slide*dz;
+    }
+    return this.walls.some(r=>inside(r,tx,tz) && !inside(r,px,pz)) ? from : this.toLngLat(tx,tz);
   }
 
   /** Point de rue le plus proche (après une téléportation), ou null si rien autour. */

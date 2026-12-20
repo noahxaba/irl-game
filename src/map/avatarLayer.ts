@@ -26,13 +26,19 @@ export class AvatarLayer implements CustomLayerInterface {
   private turnRate = 0;
   private lean = 0;
   /** Le personnage est agrandi pour rester lisible vu du ciel. */
-  private readonly displayScale = 2.5;
+  private readonly displayScale = 1.85;
 
   constructor(start: LngLat) {
     this.position = start;
     this.scene.add(this.rig.object);
-    this.scene.add(new THREE.HemisphereLight(0xffd6e8, 0x6b4a9a, 1.6));
-    const sun = new THREE.DirectionalLight(0xffc49a, 2.4);
+    const shadow = new THREE.Mesh(new THREE.CircleGeometry(.52, 28),
+      new THREE.MeshBasicMaterial({color:0x1b2533, transparent:true, opacity:.34,depthWrite:false}));
+    shadow.rotation.x = -Math.PI/2;
+    shadow.scale.set(1, .66, 1);
+    shadow.position.y = .008;
+    this.scene.add(shadow);
+    this.scene.add(new THREE.HemisphereLight(0xfff6df, 0x7787a0, 1.6));
+    const sun = new THREE.DirectionalLight(0xffe6bc, 2.4);
     sun.position.set(-40, 60, 30);
     this.scene.add(sun);
   }
