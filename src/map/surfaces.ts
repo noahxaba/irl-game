@@ -2,12 +2,13 @@ import * as THREE from 'three';
 import type {Map as CityMap} from 'maplibre-gl';
 
 export function installSurfaces(map:CityMap):void {
-  // Couleurs de fond vectorielles. Les détails sont dessinés par GroundDetail.
+  // Conserver les noms au-dessus du sol en vue carte.
+  map.once('render',()=>{map.moveLayer('street-names');});
   map.setPaintProperty('street-names','text-opacity',['interpolate',['linear'],['zoom'],17,1,19,0]);
 }
 
 type Pt = [number,number];
-const SIZE = 1536;
+const SIZE = 3072;
 const SPAN = 768; // mètres Mercator, soit ~505 m à Paris
 const PERIOD = 16;
 
@@ -37,8 +38,7 @@ function materials() {
   return tex;
 }
 
-// Le masque indique uniquement la matière. Les UV restent sur la même grille
-// géographique, y compris après un changement de tuile ou d'origine Three.js.
+// Atlas opaque du quartier. Couleur, limites et grain suivent la même projection.
 export class GroundDetail {
   private canvas=document.createElement('canvas');
   private ctx:CanvasRenderingContext2D;
@@ -46,7 +46,7 @@ export class GroundDetail {
   private ways=new Map<number,Path2D>();
   private plazas=new Path2D();
   private shadows=new Path2D();
-  private widthFactor=1;
+  private paths=new Map<number,Path2D>();
   private shades:number[][]=[];
   readonly mesh:THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>;
   constructor(){
@@ -54,6 +54,8 @@ export class GroundDetail {
     this.ctx=this.canvas.getContext('2d',{alpha:false})!;
     this.mask=new THREE.CanvasTexture(this.canvas);
     this.mask.flipY=false;
+    this.mask.anisotropy=4;
+    this.mask.minFilter=THREE.LinearMipmapLinearFilter;
     const mat=new THREE.ShaderMaterial({
       depthTest:false,depthWrite:false,side:THREE.DoubleSide,
       blending:THREE.CustomBlending,blendSrc:THREE.SrcAlphaFactor,blendDst:THREE.OneMinusSrcAlphaFactor,
@@ -73,19 +75,20 @@ export class GroundDetail {
         void main(){
           vec2 uvWorld=ground*repeats;
           vec3 surface=texture2D(maskMap,ground).rgb;
-          vec2 kind=surface.rg;
+          // La pierre est chaude, le bitume bleu gris. L'eau reste sans joints.
+          float pavement=smoothstep(.042,.10,surface.r-surface.b)
+                       *smoothstep(.002,.035,surface.r-surface.g);
+          float asphalt=smoothstep(.012,.045,surface.b-surface.r)
+                       *(1.-smoothstep(.12,.22,surface.b-surface.r));
           float joint=texture2D(grainMap,uvWorld).g-.5;
           float fine=texture2D(grainMap,uvWorld*2.0).r-.5;
           float coarse=texture2D(grainMap,uvWorld*.5).r-.5;
           float grain=.19*fine+.095*coarse;
-          // Le joint se fond lorsque la petite largeur d'une dalle approche quatre pixels.
-          float footprint=max(length(dFdx(uvWorld)),length(dFdy(uvWorld)))*16.;
-          float resolution=1.-smoothstep(.10,.31,footprint);
-          float stone=joint*.67*resolution+grain*.38;
-          float detail=dot(kind,vec2(grain,stone))-.32*surface.b;
+          // Filtrage continu par les mipmaps, sans seuil de zoom.
+          float detail=grain*(.23+.62*asphalt)+joint*.31*pavement;
           vec2 edge=min(ground,1.0-ground);
-          float fade=smoothstep(.0,.08,min(edge.x,edge.y));
-          gl_FragColor=vec4(vec3(step(0.,detail)),abs(detail)*fade);
+          float fade=smoothstep(.0,.10,min(edge.x,edge.y));
+          gl_FragColor=vec4(surface+vec3(detail),fade);
         }`
     });
     this.mesh=new THREE.Mesh(new THREE.PlaneGeometry(1,1).rotateX(-Math.PI/2),mat);
@@ -98,7 +101,10 @@ export class GroundDetail {
     const snap=(v:number)=>Math.round(v/32)*32;
     const dx=(snap(worldX)-worldX)/scale,dz=(snap(worldZ)-worldZ)/scale;
     const width=SPAN/scale, pixels=SIZE/width;
-    this.widthFactor=1/(.67*scale);
+    this.paths.clear();
+    this.ctx.resetTransform();
+    this.ctx.fillStyle='#d7cbb2';
+    this.ctx.fillRect(0,0,SIZE,SIZE);
     this.mesh.position.set(dx,0,dz);
     this.mesh.scale.set(width,1,width);
     this.ctx.setTransform(pixels,0,0,pixels,SIZE/2-dx*pixels,SIZE/2-dz*pixels);
@@ -106,6 +112,24 @@ export class GroundDetail {
     this.ways.clear();
     this.plazas=new Path2D();
     this.shadows=new Path2D();
+  }
+  terrain(rings:Pt[][],color:string){
+    const path=new Path2D();
+    for(const ring of rings){
+      if(ring.length<3)continue;
+      path.moveTo(...ring[0]);
+      for(let i=1;i<ring.length;i++)path.lineTo(...ring[i]);
+      path.closePath();
+    }
+    this.ctx.fillStyle=color;
+    this.ctx.fill(path,'evenodd');
+  }
+  path(points:Pt[],width:number){
+    if(points.length<2)return;
+    let path=this.paths.get(width);
+    if(!path){path=new Path2D();this.paths.set(width,path);}
+    path.moveTo(...points[0]);
+    for(let i=1;i<points.length;i++)path.lineTo(...points[i]);
   }
   road(points:Pt[],half:number){
     let path=this.ways.get(half);
@@ -141,38 +165,34 @@ export class GroundDetail {
   }
   finish(){
     const c=this.ctx;
-    c.save();
-    c.resetTransform();
-    c.fillStyle='#000';
-    c.fillRect(0,0,SIZE,SIZE);
-    c.restore();
     c.lineJoin=c.lineCap='round';
-    // La chaussée reste prioritaire lorsque plusieurs polygones OSM se recouvrent.
-    c.fillStyle='#00ff00';
+    c.fillStyle=c.strokeStyle='#cebea6';
     c.fill(this.plazas);
-    // Zone de raccord en béton fin, sans joints transversaux sur le bitume.
-    // Les largeurs MapLibre suivent la projection de la carte (latitude de référence 48°).
-    for(const [color,extra] of [['#900000',6.2],['#ff0000',.35]] as const){
-      c.strokeStyle=color;
-      for(const [half,path] of this.ways){
-        c.lineWidth=(2*half+extra)*this.widthFactor;
+    for(const [width,path] of this.paths){
+      c.lineWidth=width;
+      c.stroke(path);
+    }
+    // Une passe par matériau pour unir les carrefours avant de peindre le bitume.
+    const roads=[...this.ways].sort(([a],[b])=>a-b);
+    for(const [color,extra] of [['#c9c4b8',5],['#898781',.8],['#58606a',0]] as const){
+      for(const [half,path] of roads){
+        c.strokeStyle=extra===0 && half>=5?'#495560':color;
+        c.lineWidth=2*half+extra;
         c.stroke(path);
       }
     }
-    // Canal bleu du masque : ombres douces intégrées une fois par secteur.
     c.save();
-    c.globalCompositeOperation='lighter';
-    c.fillStyle='#00008b';
+    c.fillStyle='#19243938';
     c.fill(this.shadows);
     for(const [x,z,r] of this.shades){
       const a=x+r*.55,b=z-r*.35;
       const gradient=c.createRadialGradient(a,b,0,a,b,r);
-      gradient.addColorStop(0,'#0000ca');
-      gradient.addColorStop(.58,'#000092');
-      gradient.addColorStop(1,'#000000');
+      gradient.addColorStop(0,'#19243946');
+      gradient.addColorStop(.58,'#1924392e');
+      gradient.addColorStop(1,'#19243900');
       c.fillStyle=gradient;
       c.fillRect(a-r,b-r,2*r,2*r);
-      c.fillStyle='#00008a';
+      c.fillStyle='#19243932';
       c.beginPath();c.arc(x,z,.49,0,Math.PI*2);c.fill();
     }
     c.restore();

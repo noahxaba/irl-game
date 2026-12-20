@@ -1,4 +1,4 @@
-import {seatContact} from './streetSpace';
+import {seatContact,avoidPosts} from './streetSpace';
 import * as maplibregl from 'maplibre-gl';
 import type { Map as MlMap } from 'maplibre-gl';
 import { distanceMeters, type LngLat } from '../core/geo';
@@ -35,7 +35,7 @@ export interface Navigator {
 
 export class RoadNetwork implements Navigator {
   private segs: Seg[] = [];
-  private walls: Area[][] = [];
+  private wallCells = new Map<string,Area[][]>();
   private grid = new Map<string, number[]>();
   private origin: LngLat | null = null;
   private om = { x: 0, y: 0, unit: 1 };
@@ -140,7 +140,16 @@ export class RoadNetwork implements Navigator {
         if (a && a.minX<350 && a.maxX>-350 && a.minZ<350 && a.maxZ>-350) walls.push(rings);
       }
     }
-    this.walls = walls;
+    this.wallCells.clear();
+    for(const rings of walls){
+      const a=rings[0];
+      for(let i=Math.floor(Math.max(-352,a.minX-1)/CELL);i<=Math.floor(Math.min(352,a.maxX+1)/CELL);i++)
+        for(let j=Math.floor(Math.max(-352,a.minZ-1)/CELL);j<=Math.floor(Math.min(352,a.maxZ+1)/CELL);j++){
+          const key=i+','+j;
+          const list=this.wallCells.get(key);
+          if(list)list.push(rings);else this.wallCells.set(key,[rings]);
+        }
+    }
     this.grid = grid;
     this.om = newOm;
     this.origin = o;
@@ -168,33 +177,49 @@ export class RoadNetwork implements Navigator {
 
   constrain(from: LngLat, to: LngLat): LngLat {
     if (!this.ready) return to;
-    const [x,z] = this.toLocal(to);
-    const [px,pz] = this.toLocal(from);
-    // Ne jamais enfermer le joueur si une tuile apparaît sous ses pieds.
-    const inside = (rings: Area[], a:number, b:number) =>
-      inArea(rings[0],a,b) && !rings.some((r,i) => i>0 && inArea(r,a,b));
+    const [px,pz]=this.toLocal(from);
+    const [tx,tz]=this.toLocal(to);
+    let [x,z]=avoidPosts(this.map,this.om,px,pz,tx,tz);
+    const near=this.wallCells.get(Math.floor(x/CELL)+','+Math.floor(z/CELL))??[];
+    const radius=.49;
+    const inside=(rings:Area[],a:number,b:number)=>
+      inArea(rings[0],a,b) && !rings.some((r,i)=>i>0 && inArea(r,a,b));
     if(seatContact(this.map,this.om,px,pz,x,z)){
-      const open=(a:number,b:number)=>!seatContact(this.map,this.om,px,pz,a,b) &&
-        !this.walls.some(r=>inside(r,a,b));
-      if(x!==px && open(x,pz))return this.toLngLat(x,pz);
-      if(z!==pz && open(px,z))return this.toLngLat(px,z);
-      return from;
+      if(x!==px && !seatContact(this.map,this.om,px,pz,x,pz))z=pz;
+      else if(z!==pz && !seatContact(this.map,this.om,px,pz,px,z))x=px;
+      else return from;
     }
-    const hit = this.walls.find(r => inside(r,x,z) && !inside(r,px,pz));
-    if (!hit) return to;
-    let best = Infinity, tx = px, tz = pz;
-    for (const {pts} of hit) for (let i=1;i<pts.length;i++) {
-      const [a,b]=pts[i-1], dx=pts[i][0]-a, dz=pts[i][1]-b;
-      const len=dx*dx+dz*dz;
-      if (!len) continue;
-      const t=Math.max(0,Math.min(1,((px-a)*dx+(pz-b)*dz)/len));
-      const d=(px-a-t*dx)**2+(pz-b-t*dz)**2;
-      if (d>=best) continue;
-      best=d;
-      const slide=((x-px)*dx+(z-pz)*dz)/len;
-      tx=px+slide*dx; tz=pz+slide*dz;
+    // Disque contre chaque segment, y compris les angles et les cours.
+    // Deux passes stabilisent la rencontre de deux murs obliques.
+    for(let pass=0;pass<2;pass++){
+      let touched=false;
+      for(const rings of near){
+        const a=rings[0];
+        if(x<a.minX-radius || x>a.maxX+radius || z<a.minZ-radius || z>a.maxZ+radius)continue;
+        if(inside(rings,px,pz))continue;
+        for(const {pts} of rings)for(let i=1;i<pts.length;i++){
+          const [u,v]=pts[i-1],dx=pts[i][0]-u,dz=pts[i][1]-v;
+          const l=dx*dx+dz*dz;
+          if(l<1e-8)continue;
+          const t=Math.max(0,Math.min(1,((x-u)*dx+(z-v)*dz)/l));
+          const ax=u+t*dx,az=v+t*dz;
+          const d2=(x-ax)**2+(z-az)**2;
+          if(d2>=radius*radius)continue;
+          const d=Math.sqrt(d2);
+          const old=Math.hypot(px-ax,pz-az);
+          if(old<1e-7 || d>=old)continue;
+          // Une tuile peut arriver très près du joueur. Conserver une sortie libre.
+          const r=Math.min(radius,old);
+          if((x-ax)*(px-ax)+(z-az)*(pz-az)<=0 || d<1e-6)return from;
+          x=ax+(x-ax)*r/d;
+          z=az+(z-az)*r/d;
+          touched=true;
+        }
+      }
+      if(!touched)break;
     }
-    return seatContact(this.map,this.om,px,pz,tx,tz) || this.walls.some(r=>inside(r,tx,tz) && !inside(r,px,pz)) ? from : this.toLngLat(tx,tz);
+    if(seatContact(this.map,this.om,px,pz,x,z) || near.some(r=>inside(r,x,z)&&!inside(r,px,pz)))return from;
+    return x===tx && z===tz ? to : this.toLngLat(x,z);
   }
 
   /** Point de rue le plus proche (après une téléportation), ou null si rien autour. */

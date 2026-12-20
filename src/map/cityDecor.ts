@@ -1,4 +1,4 @@
-import {StreetSpace,setStreetSpace,type Seat} from './streetSpace';
+import {StreetSpace,setStreetSpace,postIndex,type Seat} from './streetSpace';
 import { GroundDetail } from './surfaces';
 import { Walkers } from './walkers';
 import * as maplibregl from 'maplibre-gl';
@@ -330,6 +330,26 @@ export class CityDecorLayer implements CustomLayerInterface {
   private center: LngLat;
   private bearing = 0;
   private dirty = true;
+  private readonly groundTiles=new Map<string,ReturnType<MlMap['querySourceFeatures']>>();
+  private groundLayer(layer:string, origin:maplibregl.MercatorCoordinate){
+    const features=this.map.querySourceFeatures('osm',{sourceLayer:layer});
+    const groups=new Map<string,typeof features>();
+    for(const f of features){
+      const tile=(f as {tile?:{x:number;y:number;z:number}}).tile;
+      if(!tile || !Number.isFinite(tile.z))return features;
+      // Ignorer les tuiles simplifiées de l'horizon et limiter le cache au carré de l'atlas.
+      const n=2**tile.z, pad=420*n/40075016.686;
+      if(tile.z<14 || Math.abs(origin.x*n-tile.x-.5)>.5+pad ||
+          Math.abs(origin.y*n-tile.y-.5)>.5+pad)continue;
+      const key=layer+'/'+tile.z+'/'+tile.x+'/'+tile.y;
+      if(!groups.has(key))groups.set(key,[]);
+      groups.get(key)!.push(f);
+    }
+    // Conserver les tuiles déjà chargées tant que le secteur est le même.
+    for(const [key,group] of groups)this.groundTiles.set(key,group);
+    return [...this.groundTiles.keys()].filter(k=>k.startsWith(layer+'/')).sort()
+      .flatMap(k=>this.groundTiles.get(k)!);
+  }
   private lastBuild = 0;
   lastBuildings: Array<{ x: number; z: number; seed: number }> = [];
 
@@ -385,10 +405,24 @@ export class CityDecorLayer implements CustomLayerInterface {
     const wr = (x: number, z: number, k: number) => rand((Math.round(wx(x)) % 100003) * 0.731 + (Math.round(wz(z)) % 100019) * 1.917 + k * 13.1);
 
     this.ground.begin(om.x*W,om.y*W,unit*W);
-    const streets=q('transportation');
+    if(!this.origin || distanceMeters(o,this.origin)>1)this.groundTiles.clear();
+    for(const [layer,color] of [['landuse','#c6c2a8'],['park','#91ac6d'],['water','#5594a4']] as const){
+      for(const f of this.groundLayer(layer,om)){
+        const g=f.geometry;
+        const polys=g.type==='Polygon'?[g.coordinates]:g.type==='MultiPolygon'?g.coordinates:[];
+        for(const poly of polys)this.ground.terrain((poly as number[][][]).map(r=>r.map(local)),color);
+      }
+    }
+    const streets=this.groundLayer('transportation',om);
     for(const f of streets){
       const g=f.geometry;
       const polys=g.type==='Polygon'?[g.coordinates]:g.type==='MultiPolygon'?g.coordinates:[];
+      const props=f.properties;
+      if((props?.class==='path'||props?.class==='track') && props.brunnel!=='tunnel'){
+        const width=props.subclass==='pedestrian'?9:props.subclass==='cycleway'?3:2.2;
+        const lines=g.type==='LineString'?[g.coordinates]:g.type==='MultiLineString'?g.coordinates:[];
+        for(const line of lines)this.ground.path(line.map(local),width);
+      }
       for(const poly of polys) this.ground.plaza((poly as number[][][]).map(r=>r.map(local)));
     }
 
@@ -616,7 +650,11 @@ export class CityDecorLayer implements CustomLayerInterface {
           }
       }
     }
-    setStreetSpace(this.map,{x:om.x,y:om.y,unit,seats});
+    const posts=postIndex([...out.tree,...out.pine,...out.poplar,...out.lamp].map(item=>{
+      const e=item.m.elements;
+      return {x:e[12],z:e[14],radius:.46+.25*e[5]};
+    }));
+    setStreetSpace(this.map,{x:om.x,y:om.y,unit,seats,posts});
     this.seats.set(out.seats);
     for(const tree of [...out.tree,...out.pine,...out.poplar]){
       const e=tree.m.elements;

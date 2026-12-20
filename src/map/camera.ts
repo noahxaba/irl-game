@@ -26,7 +26,8 @@ export class FollowCamera {
     map.touchPitch.disable();
     map.getCanvas().addEventListener('wheel', e => {
       e.preventDefault();
-      input.zoom -= .0015 * e.deltaY;
+      const pixels=e.deltaY*(e.deltaMode===1?16:e.deltaMode===2?innerHeight:1);
+      input.zoom=clamp(input.zoom-.0015*pixels,-.65,.65);
     }, {passive:false});
     const switcher = document.createElement('button');
     switcher.className = 'view-switch';
@@ -65,8 +66,11 @@ export class FollowCamera {
   }
   update(dt:number, player:Player):void {
     const k = 1 - Math.exp(-8*dt);
-    this.east += (player.velocity.east * .18 - this.east) * k;
-    this.north += (player.velocity.north * .18 - this.north) * k;
+    // Anticipation limitée au sprint. Éviter le rebond de caméra à l'arrêt.
+    const lead=.084*Math.min(1,player.speed/5);
+    const follow=1-Math.exp(-11*dt);
+    this.east+=(player.velocity.east*lead-this.east)*follow;
+    this.north+=(player.velocity.north*lead-this.north)*follow;
     this.pitch += (this.targetPitch - this.pitch) * k;
     this.zoom += (this.targetZoom - this.zoom) * k;
     const edit = this.focusZoom !== null;
