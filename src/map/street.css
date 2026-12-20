@@ -98,13 +98,11 @@ html,body{background:#101211}
     min-height:100lvh;
     padding:0;
   }
-  body #hud::before {
-    content:"";
-    position:absolute;
-    inset:0 0 auto;
-    height:var(--safe);
-    background:linear-gradient(#05070980,transparent);
-    pointer-events:none;
-    z-index:45;
-  }
+  /* Do not double the system status bar tint. Match the sky behind WebGL. */
+  html:root, html body, body #map {background-color:#a6bbc3}
+}
+
+/* Keep the portrait, name and XP together above the home indicator. */
+@media (orientation:portrait) {
+  body #hud .bottom-bar .profile {position:relative;top:-10px}
 }
