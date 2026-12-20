@@ -183,6 +183,7 @@ export function buildingGeometry(list: Footprint[]): THREE.BufferGeometry {
  * sont effacées en douceur (bord tramé). Rien ne bouge tant qu'aucun immeuble ne le cache.
  */
 export const buildingView = {
+  uNight:{value:0}, uSnow:{value:0},
   uPlayer: { value: new THREE.Vector2() },
   uForward: { value: new THREE.Vector2(0, -1) },
   uHolePx: { value: new THREE.Vector2(-9999, -9999) },
@@ -191,6 +192,7 @@ export const buildingView = {
 
 const FRAG_HEAD = /* glsl */ `
 varying vec4 vA; flat varying vec4 vB; flat varying vec4 vC; varying vec3 vPos;
+uniform float uNight,uSnow;
 uniform vec2 uPlayer; uniform vec2 uForward; uniform vec2 uHolePx; uniform float uHoleR;
 vec3 winGlow = vec3(0.0);
 float hash12(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
@@ -242,12 +244,14 @@ if (vA.w < 0.5) {
   float detail = 1.0 - smoothstep(0.07, 0.2, max(w.x, w.y));
   bool mansard = style < 0.5 && top - base > 11.0 && y > top - fh * 0.95;
   float hi = hash12(id + floor(seed + .5) * 1.37);
-  bool lit = hi < litRate * .32;
+  float lightLevel=1.-smoothstep(litRate*(.32+uNight*1.03),litRate*(.32+uNight*1.03)+.055,hi);
+  bool lit = lightLevel > .001;
   vec3 glassDark = mix(vec3(.022,.058,.094), vec3(.24,.45,.60), clamp((y - base) / max(top - base, 1.0), 0.0, 1.0));
   // Variations stables par baie, ciel plus clair vers le haut du vitrage.
   glassDark *= .78 + .32 * hi;
   glassDark += vec3(.065,.098,.13) * smoothstep(.28,.83,f.y) * detail;
   vec3 litCol = mix(vec3(1.0, 0.8, 0.5), vec3(1.0, 0.92, 0.72), fract(hi * 13.0));
+  litCol=mix(glassDark,litCol*mix(vec3(1.),vec3(1.,.72,.41),uNight),lightLevel);
   vec3 avg = mix(wall, glassDark, 0.35);
 
   if (groundZone && awn >= 0.0) {
@@ -263,6 +267,7 @@ if (vA.w < 0.5) {
     shopCol*=1.0-.82*mull*detail;
     col = mix(wall * 0.82, shopCol, shop);
     winGlow += shopCol * 0.15 * shop * (1.0 - door);
+    winGlow += shop * uNight * vec3(1.,.49,.16) * (.19+.42*hi) * (1.-.91*mull) * (.42+f.y) * (1.-.72*door);
     float awnMask = smoothstep(0.6 - w.y, 0.6 + w.y, f.y) * (1.0 - smoothstep(0.8 - w.y, 0.8 + w.y, f.y));
     float stripes = mix(0.5, smoothstep(0.42, 0.58, fract(u * 0.9)), aa(u * 0.9));
     vec3 aw = mix(awningColor(awn), vec3(1.0, 0.95, 0.9), stripes * 0.85);
@@ -344,6 +349,8 @@ if (vA.w < 0.5) {
   }
   col = mix(avg, col, detail);
   winGlow *= detail;
+  if(!groundZone || awn<0.)winGlow*=lightLevel;
+  winGlow += uNight*vec3(.026,.015,.006)*(1.-detail)*litRate;
   // Ombre douce au pied des murs.
   col *= mix(0.56, 1.0, smoothstep(0.0, 1.95, y - base));
   // Contours encrés : arêtes verticales et haut des murs, épaisseur constante à l'écran.
@@ -356,17 +363,26 @@ if (vA.w < 0.5) {
   // Voile atmospherique uniquement au loin, en metres autour du joueur.
   float distanceFade = smoothstep(65.,360.,length(vPos.xz-uPlayer));
   diffuseColor.rgb *= 1.0 - .34*distanceFade;
-  winGlow += vec3(.14,.20,.25)*distanceFade;
+  winGlow += vec3(.14,.20,.25)*distanceFade*(1.-.83*uNight);
 } else if(vA.w > 1.5) {
   if(vA.w > 3.5){
     float rail=vA.x*4.4;
     float show=aa(rail);
     if(show<.35 || fract(rail)>.18)discard;
   } else if(vA.w > 2.5) {
+    // Festoon along the lower edge of the awning. Coordinates are in metres.
+    float spacing=vA.x*2.35;
+    float edgeY=vPos.y-max(3.6,vB.z*1.25)*.60;
+    float bulb=length(vec2((fract(spacing)-.5)/2.35,edgeY-.10));
+    float pixel=max(.004,fwidth(vA.x)*.42);
+    vec3 festive=mix(vec3(1.,.45,.085),vec3(.95,.05,.024),mod(floor(spacing),3.)*.45);
+    winGlow += festive*uSnow*(.34+uNight)*aa(spacing)*
+      (1.65*(1.-smoothstep(.035,.07+pixel,bulb))+.4*(1.-smoothstep(.03,.20,bulb)));
     float fabricU=vA.x*1.65;
     float transition=max(.01,.5*fwidth(fabricU));
     float stripe=mix(.5,smoothstep(-transition,transition,abs(fract(fabricU+.25)-.5)-.25),aa(fabricU));
     diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.93,.81,.62),.82*stripe);
+    diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.83,.9,.98),uSnow*.7*(1.-smoothstep(.78,1.08,vA.y)));
   }
 } else {
   // Toit : légère variation en grandes dalles, qui s'efface au loin.
@@ -380,6 +396,7 @@ if (vA.w < 0.5) {
                - smoothstep(.972-w.x,.972+w.x+.001,phase.x);
   float rib = 1.0-smoothstep(.012,.036+w.x,phase.x);
   float joint = 1.0-smoothstep(.003,.009+w.y,phase.y);
+  diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.79,.88,.97),.9*uSnow);
   diffuseColor.rgb *= 1.0 + detail*((tile-.5)*.11+.17*relief-.28*rib-.17*joint);
 }
 `;

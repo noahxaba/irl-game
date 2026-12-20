@@ -1,3 +1,4 @@
+import { Season } from './season';
 import {StreetSpace,setStreetSpace,postIndex,type Seat} from './streetSpace';
 import { GroundDetail } from './surfaces';
 import * as maplibregl from 'maplibre-gl';
@@ -243,7 +244,7 @@ function bushKind(): Kind {
   return new Kind([{ geo, mat: flat(0xffffff), tint: true }], 2500);
 }
 
-function lampKind(): Kind {
+function lampKind(pool:THREE.ShaderMaterial): Kind {
   const pole = mergeGeometries([
     new THREE.CylinderGeometry(0.07, 0.12, 6, 6).translate(0, 3, 0),
     new THREE.CylinderGeometry(0.2, 0.24, 0.5, 8).translate(0, 0.25, 0),
@@ -252,6 +253,7 @@ function lampKind(): Kind {
   ])!;
   const light = new THREE.BoxGeometry(0.4, 0.06, 0.26).translate(0, 5.74, 1.2);
   return new Kind([
+    { geo: new THREE.PlaneGeometry(12,12).rotateX(-Math.PI/2).translate(0,.045,1.2), mat:pool },
     { geo: pole, mat: matte(0x37434e) },
     { geo: light, mat: new THREE.MeshBasicMaterial({ color: 0xffe2a8 }) },
   ], MAX_LAMPS);
@@ -317,13 +319,14 @@ export class CityDecorLayer implements CustomLayerInterface {
   private map!: MlMap;
   private renderer!: THREE.WebGLRenderer;
   private readonly scene = new THREE.Scene();
+  private readonly season = new Season(this.scene);
   private readonly ground = new GroundDetail();
   private readonly camera = new THREE.Camera();
   private readonly trees = roundTreeKind();
   private readonly pines = pineKind();
   private readonly poplars = poplarKind();
   private readonly bushes = bushKind();
-  private readonly lamps = lampKind();
+  private readonly lamps = lampKind(this.season.pool);
   private readonly seats = seatKind();
   private readonly stripes = stripeKind();
   private readonly roofProps = roofPropKind();
@@ -365,10 +368,21 @@ export class CityDecorLayer implements CustomLayerInterface {
     this.buildingMesh.frustumCulled = false;
     for (const k of [this.trees, this.pines, this.poplars, this.bushes, this.lamps, this.seats, this.stripes, this.roofProps]) this.scene.add(k.group);
     this.scene.add(this.ground.mesh, this.buildingMesh);
-    this.scene.add(new THREE.HemisphereLight(0xd3e7ff, 0x9caec0, 1.85));
-    const sun = new THREE.DirectionalLight(0xffe1b5, 2.8);
-    sun.position.set(-40, 60, 30);
-    this.scene.add(sun);
+    const {night,snow}=this.season;
+    Object.assign(this.ground.mesh.material.uniforms,{uNight:night,uSnow:snow});
+    buildingView.uNight=night;
+    buildingView.uSnow=snow;
+    // Frost only the upper faces of crowns. Keep bark and street furniture dark.
+    for(const kind of [this.trees,this.pines,this.poplars,this.bushes]){
+      const crown=kind.group.children[kind.group.children.length-1] as THREE.InstancedMesh;
+      const material=crown.material as THREE.MeshLambertMaterial;
+      material.onBeforeCompile=shader=>{
+        shader.uniforms.uFrost=snow;
+        shader.fragmentShader='uniform float uFrost;\n'+shader.fragmentShader.replace(
+          '#include <normal_fragment_begin>',
+          '#include <normal_fragment_begin>\ndiffuseColor.rgb=mix(diffuseColor.rgb,vec3(.78,.89,.97),uFrost*smoothstep(.22,.82,normal.y));');
+      };
+    }
   }
 
   /** Appelé à chaque image avec la position du joueur et l'orientation de la caméra. */
@@ -714,6 +728,7 @@ export class CityDecorLayer implements CustomLayerInterface {
 
     const pos = maplibregl.MercatorCoordinate.fromLngLat([this.center.lng,this.center.lat],0);
     const px=(pos.x-this.originX)/this.unitScale, pz=(pos.y-this.originY)/this.unitScale;
+    this.season.update(now,this.center.lat,this.center.lng,px,pz,this.map.getZoom(),this.map.getCanvas());
     const angle=this.bearing*Math.PI/180;
     const fx=Math.sin(angle), fz=-Math.cos(angle);
     const pitch=this.map.getPitch();

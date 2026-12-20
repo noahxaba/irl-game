@@ -83,7 +83,7 @@ export class GroundDetail {
       fragmentShader:`
         varying vec2 ground;
         uniform sampler2D maskMap,grainMap;
-        uniform float repeats;
+        uniform float repeats,uNight,uSnow;
         void main(){
           vec2 uvWorld=ground*repeats;
           vec4 atlas=texture2D(maskMap,ground);
@@ -104,7 +104,15 @@ export class GroundDetail {
           detail+=mineral.r*.07*asphalt;
           vec2 edge=min(ground,1.0-ground);
           float fade=smoothstep(.0,.10,min(edge.x,edge.y));
-          gl_FragColor=vec4(surface+vec3(detail),fade*atlas.a);
+          // Warm stone and green parks collect snow, water and roads stay open.
+          float grass=smoothstep(.02,.095,surface.g-max(surface.r,surface.b));
+          float cover=max(grass,pavement*(.72+.25*mineral.b));
+          float shade=clamp(surface.g*1.21,.38,1.);
+          vec3 bank=vec3(.89,.94,1.)*shade;
+          surface=mix(surface,bank,uSnow*cover);
+          surface*=1.-uSnow*.13*asphalt;
+          vec3 tint=mix(vec3(1.),vec3(.34,.48,.67),uNight);
+          gl_FragColor=vec4((surface+vec3(detail))*tint,fade*atlas.a);
         }`
     });
     this.mesh=new THREE.Mesh(new THREE.PlaneGeometry(1,1).rotateX(-Math.PI/2),mat);
