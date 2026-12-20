@@ -28,6 +28,47 @@ export class DistrictUI{
   private target=-1;
   private near=-1;
   private last=-Infinity;
+  private walked=0;
+  private previous:LngLat|null=null;
+  get state():Readonly<Save>{return this.data;}
+  open(page:Page){this.show(page);}
+  guideJob(){
+    const job=this.data.job;
+    const i=job?this.area.sites.findIndex(t=>distanceMeters(t,job)<1):1;
+    const site=this.area.sites[i];
+    if(!site){this.show('Quartier');return;}
+    if(distanceMeters(this.pos,site)<=range)this.show(i);
+    else this.target=i;
+  }
+  challenges(){
+    const s=this.data;
+    return [
+      {title:'Premier contrat',task:'Terminer une livraison',goal:1,value:s.jobs,prize:75},
+      {title:'Tour du quartier',task:'Visiter les quatre commerces de départ',goal:4,value:[1,2,4,8].filter(n=>s.visited&n).length,prize:120},
+      {title:'En balade',task:'Parcourir 500 m à pied',goal:500,value:s.meters,prize:100},
+      {title:'Coursier confirmé',task:'Terminer cinq livraisons',goal:5,value:s.jobs,prize:250}
+    ];
+  }
+  claim(i:number){
+    const c=this.challenges()[i],s=this.data;
+    if(!c||s.claimed&(1<<i)||c.value<c.goal)return;
+    this.commit({...s,claimed:s.claimed|(1<<i),cash:s.cash+c.prize,
+      log:[c.title+' · +'+money(c.prize),...s.log].slice(0,12)});
+  }
+  private progress(p:LngLat,paused:boolean){
+    const step=this.previous?distanceMeters(this.previous,p):0;
+    this.previous=paused?null:{...p};
+    if(this.warning||paused)return;
+    if(step>0&&step<1.6)this.walked+=step;
+    const visited=this.area.sites.slice(0,4).reduce((mask,t,i)=>
+      distanceMeters(t,p)<=range?mask|(1<<i):mask,this.data.visited);
+    if(visited===this.data.visited && this.walked<10 && (this.walked<1||step>0))return;
+    const whole=Math.floor(this.walked);
+    try{
+      this.commit({...this.data,meters:this.data.meters+whole,visited});
+      this.walked-=whole;
+    }catch{this.warning='Sauvegarde interrompue. Recharge la partie.';}
+  }
   private panel=el('div','overlay dq-overlay');
   private layer=el('div','dq-layer');
   private wallet=button('',()=>this.show('Quartier'),'dq-wallet');
@@ -43,6 +84,7 @@ export class DistrictUI{
       this.raw=localStorage.getItem(key);
       this.data=restore(this.raw);
     }catch{this.warning='Sauvegarde inaccessible. Achats suspendus.';}
+    this.wallet.setAttribute('aria-label','Argent et quartier');
     this.outfit.append(symbol(tee));
     this.outfit.setAttribute('aria-label','Boutique de skins');
     this.guide.append(this.arrow,this.direction);
@@ -82,6 +124,7 @@ export class DistrictUI{
   tick(p:LngLat,paused:boolean){
     const jump=distanceMeters(p,this.pos)>1200;
     this.pos=p;
+    this.progress(p,paused);
     if(jump){this.area={home:p,sites:[]};this.target=-1;this.pins.forEach(pin=>pin.remove());}
     if(paused){this.layer.hidden=true;return;}
     this.layer.hidden=false;
@@ -90,7 +133,8 @@ export class DistrictUI{
     if(now-this.last<40)return;
     this.last=now;
     if(!this.area.sites.length&&this.roads.ready&&!this.hud.querySelector('.overlay,.creator'))this.start();
-    this.wallet.textContent='Quartier  ·  '+money(this.data.cash);
+    const amount=money(this.data.cash);
+    if(this.wallet.textContent!==amount)this.wallet.textContent=amount;
     this.near=-1;
     const used:{x:number;y:number}[]=[];
     const sites=this.area.sites;

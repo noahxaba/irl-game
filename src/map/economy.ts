@@ -1,5 +1,5 @@
-import {distanceMeters,type LngLat} from '../core/geo';
 import type {Outfit} from '../characters/appearance';
+import {distanceMeters,type LngLat} from '../core/geo';
 
 export const shops=[
   {name:'Le Panier',kind:'Épicerie',color:'#87edbd',path:'M3 9h18l-3 11H6L3 9ZM7 9l4-6m6 6-4-6M9 13v3m6-3v3'},
@@ -16,16 +16,19 @@ export const items=[
 ];
 export type Site=LngLat & {shop:number;label:string};
 export type District={home:LngLat;sites:Site[]};
-export type Save={owned:number[];original:Look|null;cash:number;bank:number;bag:number[];jobs:number;log:string[];
+export type Save={meters:number;visited:number;claimed:number;owned:number[];original:Look|null;cash:number;bank:number;bag:number[];jobs:number;log:string[];
   areas:District[];job:Site|null;boost:number};
 export const key='irl.economy.v1';
 export const range=10;
 export function fresh():Save{
-  return {owned:[],original:null,cash:500,bank:0,bag:items.map(()=>0),jobs:0,log:[],areas:[],job:null,boost:0};
+  return {meters:0,visited:0,claimed:0,owned:[],original:null,cash:500,bank:0,bag:items.map(()=>0),jobs:0,log:[],areas:[],job:null,boost:0};
 }
 export function restore(raw:string|null):Save{
   if(!raw)return fresh();
   const s:Save=JSON.parse(raw);
+  for(const field of ['meters','visited','claimed'] as const){
+    if(!Number.isSafeInteger(s[field])||s[field]<0)s[field]=0;
+  }
   const point=(p:LngLat)=>p && Number.isFinite(p.lat)&&Number.isFinite(p.lng);
   const site=(p:Site)=>point(p)&&Number.isInteger(p.shop)&&!!shops[p.shop]&&typeof p.label==='string';
   if(!Array.isArray(s.owned)||!s.owned.every(i=>Number.isInteger(i)&&skins[i])||!Array.isArray(s.bag)||s.bag.length!==items.length||
