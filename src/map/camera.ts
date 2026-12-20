@@ -20,6 +20,8 @@ export class FollowCamera {
   private align: number | null = null;
   private manual=0;
   private alignRate=14;
+  /** Vitesse de rotation de la caméra (°/s), pour un suivi en ressort amorti. */
+  private turnSpeed=0;
   private obstruction=0;
   private east = 0;
   private north = 0;
@@ -50,22 +52,33 @@ export class FollowCamera {
     reset.onclick = () => { input.recenter = true; };
     root.append(switcher, reset);
   }
-  // Règle de Noah : dès qu'on avance, la caméra se place derrière le personnage (en 0,3 s environ),
-  // pour le voir de dos avec la vue devant lui. On dirige au doigt de façon relative (gauche / droite),
-  // donc la caméra peut tourner sans changer la direction voulue.
+  // Règle de Noah : quand on avance, la caméra se place derrière le personnage.
+  // Comme dans les jeux à la 3e personne, elle le fait en retard et en douceur, et seulement selon la part
+  // « de côté » de la course : courir vers l'avant ne la fait pas tourner, revenir vers soi non plus
+  // (le demi-tour se fait sans que la vue bascule). Le stick étant relatif à la caméra, rien ne boucle.
   orient(dt:number, player:Player):void {
     const i = this.input;
     if(i.looking || i.yaw || i.tilt || i.zoom)this.manual=1.35;
     else this.manual=Math.max(0,this.manual-dt);
     if(i.recenter){this.align=player.heading;this.alignRate=14;this.manual=.55;}
-    if(i.steering && !i.looking){this.manual=0;this.align=null;}
-    const moving=player.speed>.8 || i.steerHeading!==null;
-    if(!this.manual && this.align===null && this.mode!==2 && moving){
-      // Appui long : cap voulu. Trajet : un peu plus loin sur l'itinéraire. Sinon : cap du personnage.
-      const goal=i.steerHeading ?? i.travelBearing ?? player.heading;
-      const delta=((goal-this.bearing+540)%360)-180;
-      this.bearing+=clamp(delta*(1-Math.exp(-dt*9)),-540*dt,540*dt);
+    let want=0;
+    if(!this.manual && this.align===null && this.mode!==2 && player.speed>1.2){
+      const run=Math.min(1,player.speed/8);
+      if(i.travelBearing!==null){
+        // Trajet après un toucher : se caler doucement sur l'itinéraire un peu plus loin.
+        const d=((i.travelBearing-this.bearing+540)%360)-180;
+        want=clamp(d*1.6,-90,90)*(.5+.5*run);
+      }else{
+        const d=((player.heading-this.bearing+540)%360)-180;
+        // Vers la caméra (au-delà de 120°) : on ne tourne pas.
+        const side=Math.abs(d)>120 ? 0 : Math.sin(d*Math.PI/180);
+        want=side*75*(.35+.65*run);
+      }
     }
+    // Vitesse de rotation lissée : pas d'à-coup quand on commence ou arrête de tourner.
+    this.turnSpeed+=(want-this.turnSpeed)*(1-Math.exp(-dt*4));
+    this.turnSpeed=clamp(this.turnSpeed,-150,150);
+    this.bearing+=this.turnSpeed*dt;
     if (i.yaw) this.align = null;
     this.bearing += i.yaw;
     if (this.align !== null) {
