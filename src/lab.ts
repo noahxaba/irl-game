@@ -82,7 +82,10 @@ scene.add(hero.object);
 /** Modèle détaillé (GLB) animé par le même moteur de démarche. */
 async function useDetailed(on: boolean): Promise<void> {
   const next: CharacterRig = on
-    ? await GltfCharacter.load(HERO_MODEL.url, { ...HERO_MODEL.options }).then((r) => (r.applyAppearance(appearance), r))
+    ? await GltfCharacter.load(HERO_MODEL.url, { ...HERO_MODEL.options })
+        // Copie du labo hors du jeu : le modèle y est servi au format glTF texte (.json).
+        .catch(() => GltfCharacter.load(HERO_MODEL.url.replace(/\.glb$/, '.json'), { ...HERO_MODEL.options }))
+        .then((r) => (r.applyAppearance(appearance), r))
     : new ProceduralCharacter(appearance);
   next.object.scale.setScalar(DISPLAY);
   scene.remove(hero.object);
