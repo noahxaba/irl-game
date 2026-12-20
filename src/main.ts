@@ -140,6 +140,10 @@ const lobby = new Lobby(hud, district, BUILD_ID,
   () => { void editCharacter(false); },
   () => { void teleportToGps(); });
 document.addEventListener('fullscreenchange', () => map.resize());
+// Sur l'écran d'accueil iPhone, la fenêtre grandit juste après le lancement :
+// la carte se redimensionne à chaque changement pour couvrir tout l'écran.
+for (const event of ['pageshow', 'orientationchange']) addEventListener(event, () => requestAnimationFrame(() => map.resize()));
+window.visualViewport?.addEventListener('resize', () => requestAnimationFrame(() => map.resize()));
 
 async function teleportToGps(): Promise<boolean> {
   hud.toast('Recherche de ta position…', 10000);

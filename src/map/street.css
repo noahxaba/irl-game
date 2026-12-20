@@ -82,24 +82,11 @@ html,body{background:#101211}
   }
 }
 
-/* Installed portrait app: cover the whole viewport, including the status bar.
-   Keep the safe-area offsets on the controls, never on the map or its tint. */
-@media (display-mode:standalone) and (orientation:portrait),
-       (display-mode:fullscreen) and (orientation:portrait) {
-  html:root, html body {
-    height:100%;
-    min-height:100lvh;
-    padding:0;
-  }
-  body #map, body #hud {
-    position:fixed;
-    inset:0;
-    height:auto;
-    min-height:100lvh;
-    padding:0;
-  }
-  /* Do not double the system status bar tint. Match the sky behind WebGL. */
+/* Installed app: the map and its tint cover the whole screen, status bar included.
+   Only the controls keep the safe-area offsets. */
+@media (display-mode:standalone), (display-mode:fullscreen) {
   html:root, html body, body #map {background-color:#a6bbc3}
+  body #map, body #hud {position:fixed;inset:0;width:auto;height:auto}
 }
 
 /* Keep the portrait, name and XP together above the home indicator. */
