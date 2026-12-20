@@ -19,6 +19,7 @@ import { GltfCharacter, ProceduralCharacter } from './characters/rig';
 import { DEFAULT_APPEARANCE, loadAppearance, saveAppearance, type Appearance } from './characters/appearance';
 import { openCreator } from './ui/creator';
 import { HERO_MODEL } from './characters/roster';
+import { StylizedCharacter } from './characters/stylized';
 import { FollowCamera } from './map/camera';
 import { sunsetCityStyle } from './map/style';
 import { StoryEngine } from './story/storyEngine';
@@ -65,7 +66,8 @@ player.nav = roads;
 /** Après un départ ou une téléportation : se poser sur la rue la plus proche dès que les rues sont chargées. */
 let snapToStreet = true;
 let appearance: Appearance = loadAppearance() ?? DEFAULT_APPEARANCE;
-let gltfRig: GltfCharacter | null = null;
+/** Personnage chargé (stylisé ou détaillé) : il change d'apparence sans être reconstruit. */
+let gltfRig: { applyAppearance(a: Appearance): void } | null = null;
 let previewSpin = false;
 function applyAppearance(a: Appearance): void {
   if (gltfRig) gltfRig.applyAppearance(a);
@@ -173,14 +175,25 @@ async function teleportToGps(): Promise<boolean> {
 }
 
 /**
- * Le héros est le modèle détaillé (public/models/hero.glb), animé par le moteur de démarche.
- * ?hero=simple garde le personnage simple construit en code.
+ * Le héros (comme les passants) est le personnage stylisé : corps lisse de base + vêtements,
+ * cheveux et baskets construits en code, animé par le moteur de démarche.
+ * ?hero=detaille reprend l'ancien modèle MakeHuman (public/models/hero.glb), ?hero=simple le personnage simple.
  * Pour tester un autre modèle sans le publier : ajoute ?model=<adresse du .glb> au lien.
  */
 const modelOverride = new URLSearchParams(location.search).get('model');
-const wantGlb = modelOverride !== null || new URLSearchParams(location.search).get('hero') !== 'simple';
+const heroMode = new URLSearchParams(location.search).get('hero');
 async function loadHeroModel(): Promise<void> {
-  if (!wantGlb) return;
+  if (heroMode === 'simple') return;
+  if (modelOverride === null && heroMode !== 'detaille') {
+    try {
+      const rig = await StylizedCharacter.create(appearance);
+      gltfRig = rig;
+      avatar.setRig(rig);
+    } catch (err) {
+      console.warn('[IRL] Personnage stylisé non chargé, personnage provisoire conservé.', err);
+    }
+    return;
+  }
   const url = modelOverride ?? HERO_MODEL.url;
   try {
     if (!modelOverride) {
