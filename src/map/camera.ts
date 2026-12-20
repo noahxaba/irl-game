@@ -20,7 +20,6 @@ export class FollowCamera {
   private align: number | null = null;
   private manual=0;
   private alignRate=14;
-  private wasSteering=false;
   private obstruction=0;
   private east = 0;
   private north = 0;
@@ -51,25 +50,21 @@ export class FollowCamera {
     reset.onclick = () => { input.recenter = true; };
     root.append(switcher, reset);
   }
-  // Règle de Noah : la caméra se place d'elle-même derrière le personnage, dans le sens de la marche.
-  // Elle ne pivote jamais pendant qu'un doigt dirige : sinon la direction du doigt changerait sous lui
-  // et le personnage tournerait en rond. Elle se replace en douceur une fois le doigt levé.
+  // Règle de Noah : dès qu'on avance, la caméra se place derrière le personnage (en 0,3 s environ),
+  // pour le voir de dos avec la vue devant lui. On dirige au doigt de façon relative (gauche / droite),
+  // donc la caméra peut tourner sans changer la direction voulue.
   orient(dt:number, player:Player):void {
     const i = this.input;
     if(i.looking || i.yaw || i.tilt || i.zoom)this.manual=1.35;
-    else if(i.steering)this.manual=Math.max(this.manual,.35);
     else this.manual=Math.max(0,this.manual-dt);
     if(i.recenter){this.align=player.heading;this.alignRate=14;this.manual=.55;}
-    // Doigt levé après avoir dirigé : la caméra revient doucement derrière le personnage.
-    if(this.wasSteering && !i.steering && !i.looking && this.mode!==2){this.align=player.heading;this.alignRate=2.6;}
-    this.wasSteering=i.steering;
-    if(i.steering && this.alignRate<14)this.align=null;
-    if(!this.manual && this.align===null && this.mode!==2 && player.speed>1 && this.zoom>18.6){
-      // En trajet, viser un peu plus loin sur l'itinéraire pour prendre les virages en avance.
-      const goal=i.travelBearing ?? player.heading;
+    if(i.steering && !i.looking){this.manual=0;this.align=null;}
+    const moving=player.speed>.8 || i.steerHeading!==null;
+    if(!this.manual && this.align===null && this.mode!==2 && moving){
+      // Appui long : cap voulu. Trajet : un peu plus loin sur l'itinéraire. Sinon : cap du personnage.
+      const goal=i.steerHeading ?? i.travelBearing ?? player.heading;
       const delta=((goal-this.bearing+540)%360)-180;
-      const rate=1.1+Math.min(1,player.speed/6)*1.1;
-      this.bearing+=clamp(delta*(1-Math.exp(-dt*rate)),-70*dt,70*dt);
+      this.bearing+=clamp(delta*(1-Math.exp(-dt*9)),-540*dt,540*dt);
     }
     if (i.yaw) this.align = null;
     this.bearing += i.yaw;

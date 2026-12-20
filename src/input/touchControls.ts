@@ -4,8 +4,7 @@ import { bearingDeg, distanceMeters, type LngLat } from '../core/geo';
  * Déplacement sans joystick.
  * - Toucher la carte (appui bref) : le personnage s'y rend en suivant les rues.
  * - Garder le doigt appuyé : il avance vers le doigt, et continue tant que le doigt reste posé.
- *   Pendant l'appui, la caméra suit sa position sans pivoter : ce qu'on voit reste ce qu'on dirige.
- *   Elle se replace derrière lui une fois le doigt levé.
+ *   La caméra passe aussitôt derrière lui ; on tourne ensuite en glissant le doigt à gauche ou à droite.
  * - Deux doigts : pincer pour zoomer, tourner pour pivoter la vue.
  * Clavier (ZQSD / flèches) et clic droit pour regarder restent disponibles sur ordinateur.
  */
@@ -37,6 +36,13 @@ const HOLD_SPRINT_AFTER = 0.9;
 /** Trajet après un toucher : course rapide, sprint sur les longues lignes droites. */
 const PATH_RUN = 0.86;
 
+/** Glisser de 1 px tourne de 0,5° ; au-delà de 150 px on continue de tourner (jusqu'à 1,2°/s par px en plus). */
+const STEER_DEG_PER_PX = 0.5;
+const STEER_EDGE = 150;
+const STEER_KEEP = 1.2;
+let lastTick = performance.now();
+const dt = () => { const now = performance.now(), d = Math.min(0.1, (now - lastTick) / 1000); lastTick = now; return d; };
+
 const speedOf = (a: LngLat | null, b: LngLat, dt: number) => (a && dt > 0 ? distanceMeters(a, b) / dt : 0);
 
 export class TouchControls {
@@ -46,6 +52,8 @@ export class TouchControls {
   recenter = false;
   /** Doigt posé qui dirige le personnage : la caméra ne pivote pas pendant ce temps. */
   get steering(): boolean { return this.holdHeading !== null || (this.first?.hold ?? false); }
+  /** Cap voulu pendant un appui long (la caméra se cale dessus). */
+  get steerHeading(): number | null { return this.holdHeading; }
   /** Cap à viser pour la caméra pendant un trajet : un point situé un peu plus loin sur l'itinéraire. */
   travelBearing: number | null = null;
   /** Deux doigts posés (ou clic droit) : l'utilisateur règle la vue lui-même. */
@@ -60,6 +68,9 @@ export class TouchControls {
   /** Cap figé pendant un appui long. */
   private holdHeading: number | null = null;
   private holdPush = HOLD_RUN;
+  /** Cap de référence du volant et position du doigt qui lui correspond. */
+  private holdBase: number | null = null;
+  private anchorX = 0;
   /** Itinéraire en cours après un toucher. */
   private path: LngLat[] = [];
   private stuck = 0;
@@ -151,10 +162,9 @@ export class TouchControls {
   /** Un appui qui dure devient un appui long, même sans bouger. */
   tick(): void {
     const a = this.first;
+    if (!a?.hold) dt();
     if (a && !a.hold && !this.second && performance.now() - a.t > TAP_MS) this.startHold();
-    // La caméra ne tourne pas pendant l'appui : le point sous le doigt garde la même direction
-    // par rapport au personnage, on peut donc le relire à chaque image sans effet de spirale.
-    else if (a?.hold && !this.second) this.aimHold();
+    else if (a?.hold && !this.second) this.steerHold(a.x, dt());
   }
 
   private setRunning(on: boolean): void {
@@ -173,7 +183,23 @@ export class TouchControls {
     this.aimHold();
   }
 
-  /** Cap vers le point de la carte sous le doigt. */
+  /**
+   * Direction relative pendant l'appui : la caméra passe derrière le personnage, donc on ne vise plus
+   * un point de l'écran (il tournerait avec elle). Glisser à droite tourne à droite, à gauche tourne à gauche.
+   * Doigt gardé loin sur le côté : on continue de tourner, comme un volant braqué.
+   */
+  private steerHold(x: number, dt: number): void {
+    const a = this.first;
+    if (!a || this.holdBase === null) return;
+    this.finger.style.transform = `translate(${a.x}px,${a.y}px) translate(-50%,-50%)`;
+    const dx = x - this.anchorX;
+    const over = Math.max(0, Math.abs(dx) - STEER_EDGE);
+    this.holdBase = (this.holdBase + Math.sign(dx) * over * STEER_KEEP * dt + 360) % 360;
+    const offset = Math.sign(dx) * Math.min(Math.abs(dx), STEER_EDGE) * STEER_DEG_PER_PX;
+    this.holdHeading = (this.holdBase + offset + 360) % 360;
+  }
+
+  /** Direction de départ d'un appui long : vers le point de la carte sous le doigt. */
   private aimHold(): void {
     const a = this.first;
     if (!a || this.second) return;
@@ -192,10 +218,14 @@ export class TouchControls {
       if (Math.hypot(dx, dy) > 20) this.holdHeading = (this.world.bearing() + (Math.atan2(dx, -dy) * 180) / Math.PI + 360) % 360;
       this.holdPush = HOLD_RUN;
     }
+    // Point de départ du volant : la suite se dirige en glissant le doigt.
+    this.holdBase = this.holdHeading;
+    this.anchorX = a.x;
   }
 
   private stopHold(): void {
     this.holdHeading = null;
+    this.holdBase = null;
     this.finger.classList.remove('show');
   }
 
