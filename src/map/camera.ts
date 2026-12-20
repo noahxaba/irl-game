@@ -1,7 +1,7 @@
 import type { Map as MlMap } from 'maplibre-gl';
 import { offsetMeters } from '../core/geo';
 import type { Player } from '../input/location';
-import type { Joystick } from '../input/joystick';
+import type { TouchControls } from '../input/touchControls';
 
 const clamp = (x:number, a:number, b:number) => Math.min(b, Math.max(a,x));
 const modes = [
@@ -19,11 +19,10 @@ export class FollowCamera {
   private targetZoom = this.zoom;
   private align: number | null = null;
   private manual=0;
-  private lastStick=0;
   private obstruction=0;
   private east = 0;
   private north = 0;
-  constructor(private readonly map:MlMap, private readonly input:Joystick, root:HTMLElement) {
+  constructor(private readonly map:MlMap, private readonly input:TouchControls, root:HTMLElement) {
     map.scrollZoom.disable();
     map.touchZoomRotate.disable();
     map.touchPitch.disable();
@@ -50,22 +49,17 @@ export class FollowCamera {
     reset.onclick = () => { input.recenter = true; };
     root.append(switcher, reset);
   }
-  // Le suivi automatique ne modifie pas la trajectoire demandée.
+  // Règle de Noah : la caméra se place d'elle-même derrière le personnage, dans le sens de la marche.
   orient(dt:number, player:Player):void {
     const i = this.input;
-    const {x,y}=i.value;
-    const stick=Math.atan2(x,y)*180/Math.PI;
     if(i.looking || i.yaw || i.tilt || i.zoom)this.manual=1.35;
     else this.manual=Math.max(0,this.manual-dt);
-    if(i.recenter){this.align=player.heading;this.manual=.55;i.travelOffset=0;}
-    if(y<=0 || this.mode===2 || Math.sign(stick)!==Math.sign(this.lastStick))i.travelOffset=0;
-    else if(Math.abs(stick)<Math.abs(this.lastStick))i.travelOffset*=stick/this.lastStick;
-    this.lastStick=stick;
-    if(!this.manual && this.align===null && this.mode!==2 && y>.24 && player.speed>1 && this.zoom>18.6){
-      const delta=stick+i.travelOffset;
-      const turn=clamp(delta*(1-Math.exp(-dt*2.15)),-58*dt,58*dt);
-      this.bearing+=turn;
-      i.travelOffset-=turn;
+    if(i.recenter){this.align=player.heading;this.manual=.55;}
+    if(!this.manual && this.align===null && this.mode!==2 && player.speed>1 && this.zoom>18.6){
+      const delta=((player.heading-this.bearing+540)%360)-180;
+      // Plus on va vite, plus elle rattrape vite ; jamais plus de 110°/s.
+      const rate=1.4+Math.min(1,player.speed/6)*1.4;
+      this.bearing+=clamp(delta*(1-Math.exp(-dt*rate)),-110*dt,110*dt);
     }
     if (i.yaw) this.align = null;
     this.bearing += i.yaw;

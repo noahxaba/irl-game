@@ -1,5 +1,5 @@
 import { type LngLat, offsetMeters } from '../core/geo';
-import type { Joystick } from './joystick';
+import type { TouchControls } from './touchControls';
 import type { Navigator } from '../map/roads';
 
 // Le modèle est agrandi à 1,85. À mi-course le pas correspond à sa marche.
@@ -11,7 +11,7 @@ const LAST_POS_KEY = 'irl.lastPosition.v1';
 
 /**
  * Position et déplacement du joueur.
- * Tout le jeu se joue au joystick (déplacement libre). Le GPS ne sert qu'à
+ * Tout le jeu se joue en déplacement libre (toucher la carte, ou doigt appuyé). Le GPS ne sert qu'à
  * se téléporter à sa vraie position au lancement.
  */
 export class Player {
@@ -23,7 +23,7 @@ export class Player {
   private saveTimer = 0;
   nav: Navigator | null = null;
 
-  constructor(start: LngLat, private readonly joystick: Joystick, private readonly persist=true) {
+  constructor(start: LngLat, private readonly input: TouchControls, private readonly persist=true) {
     this.position = { ...start };
   }
 
@@ -72,23 +72,22 @@ export class Player {
   turnRate = 0;
 
   /**
-   * Appelé à chaque image. Le joystick est relatif à l'écran :
-   * le personnage part exactement dans la direction du doigt (haut = droit devant).
-   * Petite poussée = marche, poussée à fond = course.
+   * Appelé à chaque image. Les commandes donnent un cap dans le monde et une allure :
+   * petite allure = marche, à trois quarts = course, à fond = sprint.
    */
   update(dt: number, cameraBearingDeg: number): void {
-    const { x, y } = this.joystick.value;
-    const push = Math.min(1, Math.hypot(x, y));
     if (dt <= 0) return;
+    const want = this.input.desire(this.position, this.heading, cameraBearingDeg, dt);
+    const push = want ? Math.min(1, want.push) : 0;
     // Pas de 1/120 s au maximum. Même en cas de saccade, un déplacement
     // élémentaire reste inférieur à huit centimètres.
     const steps=Math.ceil(dt*120);
     const h=dt/steps;
     // Marche fine au centre, course à trois quarts, sprint en butée.
     const target=push<=.5 ? 5.2*push : push<=.8 ? 2.6+10*(push-.5) : 5.6+(MAX_SPEED-5.6)*(push-.8)*5;
-    const yaw=(cameraBearingDeg+(this.joystick.travelOffset??0))*Math.PI/180;
-    const east=(x*Math.cos(yaw)+y*Math.sin(yaw))/Math.max(.00001,push);
-    const north=(y*Math.cos(yaw)-x*Math.sin(yaw))/Math.max(.00001,push);
+    const yaw=(want?.heading ?? 0)*Math.PI/180;
+    const east=Math.sin(yaw);
+    const north=Math.cos(yaw);
     const v=this.velocity;
     const previous=this.heading;
     for(let i=0;i<steps;i++){
