@@ -46,6 +46,10 @@ export class AvatarLayer implements CustomLayerInterface {
     const sun = new THREE.DirectionalLight(0xffe6bc, 2.4);
     sun.position.set(-40, 60, 30);
     this.scene.add(sun);
+    // Contre-jour rosé du coucher de soleil : détache la silhouette du sol.
+    const rim = new THREE.DirectionalLight(0xff9ec4, 1.4);
+    rim.position.set(30, 25, -50);
+    this.scene.add(rim);
   }
 
   /** Remplace le personnage (ex. modèle 3D GLB chargé). */
