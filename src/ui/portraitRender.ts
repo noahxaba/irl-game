@@ -8,7 +8,6 @@ import { StylizedCharacter } from '../characters/stylized';
  */
 export async function renderPortrait(a: Appearance, size = 192): Promise<string> {
   const rig = await StylizedCharacter.create(a, false);
-  rig.idleGestures = false;
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
   try {
     renderer.setPixelRatio(1);

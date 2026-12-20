@@ -35,6 +35,10 @@ export type Appearance = {
   jaw: number;
   nose: number;
   smile: number;
+  /** Visage allongé, nez retroussé, taille des yeux : 0..1. */
+  faceLength: number;
+  noseTip: number;
+  eyeSize: number;
   /** Couleur des yeux et expression habituelle du visage. */
   eyeColor: string;
   expression: Expression;
@@ -109,6 +113,9 @@ export const DEFAULT_APPEARANCE: Appearance = {
   jaw: 0.5,
   nose: 0.3,
   smile: 0.2,
+  faceLength: 0.3,
+  noseTip: 0.2,
+  eyeSize: 0.5,
   hero: 0.6,
   eyeColor: '#5a3b22',
   expression: 'souriant',
@@ -157,6 +164,9 @@ export function randomAppearance(name = ''): Appearance {
     jaw: Math.random(),
     nose: Math.random(),
     smile: Math.random() * 0.6,
+    faceLength: Math.random() * 0.7,
+    noseTip: Math.random() * 0.6,
+    eyeSize: 0.3 + Math.random() * 0.5,
     hero: 0.3 + Math.random() * 0.6,
     eyeColor: pick(EYE_COLORS),
     expression: pick(EXPRESSIONS).id,

@@ -261,4 +261,4 @@ function tick(now: number): void {
 requestAnimationFrame(tick);
 
 // Accès de débogage depuis la console.
-(window as unknown as { __lab: unknown }).__lab = { player, get hero() { return hero; }, setTimeScale: (t: number) => (timeScale = t), setBearing: (b: number) => (bearing = b), setCam: (m: number) => (camMode = m) };
+(window as unknown as { __lab: unknown }).__lab = { player, appearance, get hero() { return hero; }, setTimeScale: (t: number) => (timeScale = t), setBearing: (b: number) => (bearing = b), setCam: (m: number) => (camMode = m) };

@@ -16,9 +16,9 @@ import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 const MOVES_URL = './models/ual_moves.glb';
 /** Clips de déplacement, du plus lent au plus rapide. */
 const LOCO = ['Idle_Loop', 'Walk_Loop', 'Jog_Fwd_Loop', 'Sprint_Loop'] as const;
-/** Gestes joués par-dessus (le personnage ne bouge pas). */
-export const MOCAP_EMOTES = { danse: 'Dance_Loop', parle: 'Idle_Talking_Loop', interagit: 'Interact', ramasse: 'PickUp_Table' } as const;
-export type MocapEmote = keyof typeof MOCAP_EMOTES;
+/** Actions des missions jouées par-dessus quand le personnage est immobile (parler, interagir, ramasser). */
+export const MOCAP_ACTIONS = { parle: 'Idle_Talking_Loop', interagit: 'Interact', ramasse: 'PickUp_Table' } as const;
+export type MocapAction = keyof typeof MOCAP_ACTIONS;
 const FPS = 30;
 /** Plage d'accélération de la cadence de chaque clip de déplacement (la marche capturée est lente). */
 const RATE: Record<string, [number, number]> = { Walk_Loop: [0.6, 2.0], Jog_Fwd_Loop: [0.65, 1.4], Sprint_Loop: [0.75, 1.35] };
@@ -206,7 +206,7 @@ const sets = new Map<THREE.Object3D, MoveSet>();
 export function moveSetFor(src: Source, base: THREE.Object3D): MoveSet {
   let s = sets.get(base);
   if (!s) {
-    s = MoveSet.build(src, base, [...LOCO, ...Object.values(MOCAP_EMOTES)]);
+    s = MoveSet.build(src, base, [...LOCO, ...Object.values(MOCAP_ACTIONS)]);
     sets.set(base, s);
   }
   return s;
@@ -219,15 +219,15 @@ const smooth = (a: number, b: number, x: number) => {
 
 /**
  * Joue les clips sur un personnage : mélange continu selon la vitesse, cadence calée sur la vitesse réelle,
- * et un geste capturé par-dessus quand le personnage est immobile.
+ * et une action capturée par-dessus quand le personnage est immobile.
  */
 export class MocapAnimator {
   private readonly mixer: THREE.AnimationMixer;
   private readonly loco: { action: THREE.AnimationAction; move: Move; w: number }[];
   private phase = 0;
   private idleT = 0;
-  private emote: { action: THREE.AnimationAction; w: number; t: number; loop: boolean; name: MocapEmote } | null = null;
-  private readonly emoteActions = new Map<MocapEmote, THREE.AnimationAction>();
+  private overlay: { action: THREE.AnimationAction; w: number; t: number; loop: boolean; name: MocapAction } | null = null;
+  private readonly overlayActions = new Map<MocapAction, THREE.AnimationAction>();
   private readonly set: MoveSet;
 
   constructor(model: THREE.Object3D, set: MoveSet) {
@@ -247,26 +247,26 @@ export class MocapAnimator {
     return this.loco.map((l) => l.move.speed);
   }
 
-  playEmote(name: MocapEmote): void {
-    let action = this.emoteActions.get(name);
+  playAction(name: MocapAction): void {
+    let action = this.overlayActions.get(name);
     if (!action) {
-      const move = this.set.moves.get(MOCAP_EMOTES[name]);
+      const move = this.set.moves.get(MOCAP_ACTIONS[name]);
       if (!move) return;
       action = this.mixer.clipAction(move.clip);
-      this.emoteActions.set(name, action);
+      this.overlayActions.set(name, action);
     }
-    if (this.emote && this.emote.action !== action) this.emote.action.setEffectiveWeight(0);
+    if (this.overlay && this.overlay.action !== action) this.overlay.action.setEffectiveWeight(0);
     action.reset().play();
     action.setEffectiveWeight(0);
-    this.emote = { action, w: this.emote?.action === action ? this.emote.w : 0, t: 0, loop: /_Loop$/.test(action.getClip().name), name };
+    this.overlay = { action, w: this.overlay?.action === action ? this.overlay.w : 0, t: 0, loop: /_Loop$/.test(action.getClip().name), name };
   }
 
-  stopEmote(): void {
-    if (this.emote) this.emote.t = Infinity;
+  stopAction(): void {
+    if (this.overlay) this.overlay.t = Infinity;
   }
 
-  get emoteName(): MocapEmote | null {
-    return this.emote?.name ?? null;
+  get actionName(): MocapAction | null {
+    return this.overlay?.name ?? null;
   }
 
   /** speed : vitesse du personnage en m/s, dans le repère du modèle. */
@@ -304,10 +304,10 @@ export class MocapAnimator {
     if (wMove > 0) this.phase = (this.phase + (freq / wMove) * dt) % 1;
     this.idleT += dt;
 
-    // Geste par-dessus : fondu d'entrée, et fin dès que le personnage se déplace.
+    // Action par-dessus : fondu d'entrée, et fin dès que le personnage se déplace.
     let ew = 0;
-    if (this.emote) {
-      const e = this.emote;
+    if (this.overlay) {
+      const e = this.overlay;
       e.t += dt;
       const len = e.action.getClip().duration;
       const over = speed > 0.3 || (!e.loop && e.t > len - 0.25) || e.t === Infinity;
@@ -317,7 +317,7 @@ export class MocapAnimator {
       e.action.setEffectiveWeight(ew);
       if (over && e.w === 0) {
         e.action.stop();
-        this.emote = null;
+        this.overlay = null;
       }
     }
     const k = 1 - Math.exp(-12 * dt);
