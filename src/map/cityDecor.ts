@@ -661,7 +661,18 @@ export class CityDecorLayer implements CustomLayerInterface {
       this.ground.shade(e[12],e[14],e[5]*3.1);
     }
     for(const seat of seats)this.ground.shade(seat.x,seat.z,1.65);
-    this.ground.finish();
+    // Les données de transport déjà visibles survivent aux changements de cadrage.
+    const coverage=new Path2D();
+    let covered=false;
+    for(const key of this.groundTiles.keys()){
+      const [layer,z,x,y]=key.split('/');
+      if(layer!=='transportation')continue;
+      const span=1/2**Number(z);
+      coverage.rect((Number(x)*span-om.x)/unit,(Number(y)*span-om.y)/unit,span/unit,span/unit);
+      covered=true;
+    }
+    this.ground.mesh.visible=streets.length>0;
+    this.ground.finish(covered?coverage:null);
     this.walkers.finish();
     this.trees.set(out.tree);
     this.pines.set(out.pine);

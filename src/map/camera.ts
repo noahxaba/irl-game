@@ -75,8 +75,11 @@ export class FollowCamera {
     this.zoom += (this.targetZoom - this.zoom) * k;
     const edit = this.focusZoom !== null;
     const c = edit ? player.position : offsetMeters(player.position,this.east,this.north);
+    // Redresser progressivement la vue d'ensemble pour garder le joueur devant les toits.
+    const t=clamp((this.zoom-16.5)/3.45,0,1);
+    const pitchLimit=18+58*t*t*(3-2*t);
     this.map.jumpTo({center:[c.lng,c.lat],bearing:this.bearing,zoom:this.focusZoom ?? this.zoom,
-      pitch:edit ? 72 : this.pitch, padding:{top:edit ? 0 : Math.round(innerHeight*.19),
+      pitch:edit ? 72 : Math.min(this.pitch,pitchLimit), padding:{top:edit ? 0 : Math.round(innerHeight*.19),
         bottom:edit ? Math.round(innerHeight*.5) : 0,left:0,right:0}});
   }
 }

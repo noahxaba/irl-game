@@ -51,7 +51,7 @@ export class GroundDetail {
   readonly mesh:THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>;
   constructor(){
     this.canvas.width=this.canvas.height=SIZE;
-    this.ctx=this.canvas.getContext('2d',{alpha:false})!;
+    this.ctx=this.canvas.getContext('2d',{alpha:true})!;
     this.mask=new THREE.CanvasTexture(this.canvas);
     this.mask.flipY=false;
     this.mask.anisotropy=4;
@@ -74,7 +74,8 @@ export class GroundDetail {
         uniform float repeats;
         void main(){
           vec2 uvWorld=ground*repeats;
-          vec3 surface=texture2D(maskMap,ground).rgb;
+          vec4 atlas=texture2D(maskMap,ground);
+          vec3 surface=atlas.rgb;
           // La pierre est chaude, le bitume bleu gris. L'eau reste sans joints.
           float pavement=smoothstep(.042,.10,surface.r-surface.b)
                        *smoothstep(.002,.035,surface.r-surface.g);
@@ -88,7 +89,7 @@ export class GroundDetail {
           float detail=grain*(.23+.62*asphalt)+joint*.31*pavement;
           vec2 edge=min(ground,1.0-ground);
           float fade=smoothstep(.0,.10,min(edge.x,edge.y));
-          gl_FragColor=vec4(surface+vec3(detail),fade);
+          gl_FragColor=vec4(surface+vec3(detail),fade*atlas.a);
         }`
     });
     this.mesh=new THREE.Mesh(new THREE.PlaneGeometry(1,1).rotateX(-Math.PI/2),mat);
@@ -163,7 +164,7 @@ export class GroundDetail {
     const limit=this.mesh.scale.x*.51;
     if(Math.abs(x)<limit && Math.abs(z)<limit)this.shades.push([x,z,r]);
   }
-  finish(){
+  finish(coverage:Path2D|null){
     const c=this.ctx;
     c.lineJoin=c.lineCap='round';
     c.fillStyle=c.strokeStyle='#cebea6';
@@ -196,6 +197,14 @@ export class GroundDetail {
       c.beginPath();c.arc(x,z,.49,0,Math.PI*2);c.fill();
     }
     c.restore();
+    // Laisser apparaître la carte de fond jusqu'à réception des voies du secteur voisin.
+    if(coverage){
+      c.save();
+      c.globalCompositeOperation='destination-in';
+      c.fillStyle='#fff';
+      c.fill(coverage);
+      c.restore();
+    }
     this.mask.needsUpdate=true;
   }
 }
