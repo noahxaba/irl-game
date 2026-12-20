@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { DEFAULT_APPEARANCE, type Appearance } from './appearance';
+import { BODY, Gait, type GaitPose } from './gait';
 
 /** Un personnage affichable : un objet 3D (1 unité = 1 m, regarde vers +z) et son animation. */
 export interface CharacterRig {
@@ -36,14 +37,20 @@ export function outlineMaterial(thickness: number): THREE.MeshBasicMaterial {
 }
 
 // ---------------------------------------------------------------------------
-// Personnage provisoire, construit en code à partir de l'apparence du joueur.
+// Personnage simple, construit en code à partir de l'apparence du joueur,
+// animé par le moteur de démarche (gait.ts) : articulations hanche/genou/cheville, épaule/coude.
 // ---------------------------------------------------------------------------
 export class ProceduralCharacter implements CharacterRig {
   readonly object = new THREE.Group();
   private readonly body = new THREE.Group();
-  private readonly legs: THREE.Group[] = [];
-  private readonly arms: THREE.Group[] = [];
-  private walk = 0;
+  private readonly pelvis = new THREE.Group();
+  private readonly spine = new THREE.Group();
+  private readonly chest = new THREE.Group();
+  private readonly head = new THREE.Group();
+  private readonly legs: { thigh: THREE.Group; knee: THREE.Group; foot: THREE.Group }[] = [];
+  private readonly arms: { shoulder: THREE.Group; elbow: THREE.Group; side: number }[] = [];
+  private readonly gait = new Gait();
+  private lastYaw: number | null = null;
 
   constructor(a: Appearance = DEFAULT_APPEARANCE, withRing = true) {
     const ramp = toonRamp();
@@ -59,61 +66,78 @@ export class ProceduralCharacter implements CharacterRig {
       return mesh;
     };
     const cap = (r: number, len: number) => new THREE.CapsuleGeometry(r, len, 4, 10);
+    const joint = (parent: THREE.Object3D, x: number, y: number, z = 0, order: THREE.EulerOrder = 'XYZ') => {
+      const g = new THREE.Group();
+      g.position.set(x, y, z);
+      g.rotation.order = order;
+      parent.add(g);
+      return g;
+    };
 
     const k = 0.85 + a.build * 0.35; // épaisseur générale
     const sh = 0.2 + a.shoulders * 0.035 + a.build * 0.03; // demi-largeur d'épaules
-    const hp = 0.11 + a.hips * 0.03 + a.build * 0.015; // écart des hanches
+    const hp = 0.11 + a.hips * 0.03 + a.build * 0.015; // demi-largeur de bassin
+    const { thigh: lt, shin: ls, ankleH } = BODY;
 
-    // Jambes (pivot à la hanche, pour l'animation de marche).
-    for (const side of [-1, 1]) {
-      const leg = new THREE.Group();
-      leg.position.set(side * hp, 0.92, 0);
-      add(leg, cap(0.085 * k, 0.62), pants, 0, -0.42);
-      add(leg, new THREE.BoxGeometry(0.15 * k, 0.1, 0.28), shoes, 0, -0.86, 0.05);
-      this.body.add(leg);
-      this.legs.push(leg);
+    // Jambes : hanche → genou → cheville, positionnées chaque image par cinématique inverse.
+    for (let i = 0; i < 2; i++) {
+      const thigh = joint(this.body, 0, BODY.restHip, 0, 'ZXY');
+      add(thigh, cap(0.088 * k, lt - 0.12), pants, 0, -lt / 2);
+      const knee = joint(thigh, 0, -lt);
+      add(knee, cap(0.07 * k, ls - 0.1), pants, 0, -ls / 2);
+      const foot = joint(knee, 0, -ls);
+      add(foot, new THREE.BoxGeometry(0.13 * k, 0.09, BODY.heel + BODY.toe + 0.06), shoes, 0, -ankleH + 0.045, (BODY.toe - BODY.heel) / 2);
+      this.legs.push({ thigh, knee, foot });
     }
-    // Bassin et torse.
-    add(this.body, new THREE.BoxGeometry((hp + 0.1) * 2, 0.2, 0.22 * k), pants, 0, 0.95);
-    const torso = new THREE.CylinderGeometry(sh, hp + 0.07, 0.56, 12);
+    // Bassin.
+    this.pelvis.position.y = BODY.restHip;
+    this.pelvis.rotation.order = 'YXZ';
+    add(this.pelvis, new THREE.BoxGeometry((hp + 0.07) * 2, 0.22, 0.24 * k), pants, 0, -0.01);
+    this.body.add(this.pelvis);
+    // Buste (part des hanches) : torse, veste, puis épaules, bras et tête.
+    this.spine.position.y = BODY.restHip;
+    this.spine.rotation.order = 'YXZ';
+    this.body.add(this.spine);
+    const torso = new THREE.CylinderGeometry(sh, hp + 0.06, 0.5, 12);
     torso.scale(1, 1, 0.62 * k);
-    add(this.body, torso, top, 0, 1.31);
+    add(this.spine, torso, top, 0, 0.27);
     if (a.jacket) {
-      const j = new THREE.CylinderGeometry(sh + 0.035, hp + 0.1, 0.6, 12, 1, true, Math.PI * 0.12, Math.PI * 1.76);
+      const j = new THREE.CylinderGeometry(sh + 0.035, hp + 0.09, 0.54, 12, 1, true, Math.PI * 0.12, Math.PI * 1.76);
       j.scale(1, 1, 0.68 * k);
-      add(this.body, j, jacket, 0, 1.31);
+      add(this.spine, j, jacket, 0, 0.27);
     }
-    // Bras (pivot à l'épaule).
-    for (const side of [-1, 1]) {
-      const arm = new THREE.Group();
-      arm.position.set(side * (sh + 0.06), 1.54, 0);
-      add(arm, cap(0.06 * k, 0.5), a.jacket ? jacket : skin, 0, -0.3);
-      add(arm, new THREE.SphereGeometry(0.055, 10, 8), skin, 0, -0.62);
-      this.body.add(arm);
-      this.arms.push(arm);
+    this.chest.position.y = 0.5;
+    this.spine.add(this.chest);
+    for (const side of [1, -1]) {
+      const shoulder = joint(this.chest, side * (sh + 0.05), 0.02, 0, 'ZXY');
+      add(shoulder, new THREE.SphereGeometry(0.075 * k, 10, 8), a.jacket ? jacket : top, 0, 0);
+      add(shoulder, cap(0.062 * k, 0.2), a.jacket ? jacket : skin, 0, -0.15);
+      const elbow = joint(shoulder, 0, -0.3);
+      add(elbow, cap(0.054 * k, 0.17), a.jacket ? jacket : skin, 0, -0.12);
+      add(elbow, new THREE.SphereGeometry(0.055, 10, 8), skin, 0, -0.27);
+      this.arms.push({ shoulder, elbow, side });
     }
-    // Tête.
-    add(this.body, cap(0.05, 0.08), skin, 0, 1.64);
-    const head = new THREE.Group();
-    head.position.set(0, 1.79, 0);
+    add(this.chest, cap(0.05, 0.08), skin, 0, 0.14);
+    this.head.position.set(0, 0.3, 0);
+    this.head.rotation.order = 'YXZ';
     const skull = new THREE.SphereGeometry(0.135, 18, 14);
     skull.scale(0.92, 1.1, 1);
-    add(head, skull, skin, 0, 0);
-    addHair(head, a, hair, add);
+    add(this.head, skull, skin, 0, 0);
+    addHair(this.head, a, hair, add);
     if (a.beard !== 'aucune') {
       const beard = new THREE.SphereGeometry(0.128, 16, 10, 0, Math.PI * 2, Math.PI * 0.55, Math.PI * 0.35);
       const m = a.beard === 'pleine' ? hair : new THREE.MeshToonMaterial({ color: new THREE.Color(a.hairColor), gradientMap: ramp, transparent: true, opacity: 0.55 });
       const b = new THREE.Mesh(beard, m);
       b.scale.set(0.96, 1.12, 1.03);
-      head.add(b);
+      this.head.add(b);
     }
     // Yeux (petits points sombres), pour donner une direction au regard.
     for (const side of [-1, 1]) {
       const eye = new THREE.Mesh(new THREE.SphereGeometry(0.016, 8, 6), new THREE.MeshBasicMaterial({ color: 0x2a1640 }));
       eye.position.set(side * 0.045, 0.02, 0.122);
-      head.add(eye);
+      this.head.add(eye);
     }
-    this.body.add(head);
+    this.chest.add(this.head);
 
     this.body.scale.setScalar(a.height / 1.8);
     this.object.add(this.body);
@@ -121,15 +145,52 @@ export class ProceduralCharacter implements CharacterRig {
   }
 
   update(dt: number, speed: number): void {
-    const moving = speed > 0.3;
-    this.walk = moving ? this.walk + dt * (5 + speed * 0.55) : this.walk * 0.85;
-    const swing = moving ? Math.sin(this.walk) * Math.min(0.9, 0.35 + speed * 0.05) : 0;
-    this.legs[0].rotation.x = swing;
-    this.legs[1].rotation.x = -swing;
-    this.arms[0].rotation.x = -swing * 0.8;
-    this.arms[1].rotation.x = swing * 0.8;
-    this.body.position.y = moving ? Math.abs(Math.cos(this.walk)) * 0.05 : 0;
-    this.body.rotation.x = Math.min(0.22, speed * 0.014); // se penche en courant
+    // La rotation du corps se lit sur l'objet (le jeu l'oriente) : les pieds posés compensent.
+    const yaw = this.object.rotation.y;
+    let dYaw = this.lastYaw === null ? 0 : yaw - this.lastYaw;
+    dYaw = Math.atan2(Math.sin(dYaw), Math.cos(dYaw));
+    this.lastYaw = yaw;
+    if (dt <= 0) return;
+    const pose = this.gait.update(dt, speed, dYaw);
+    this.applyPose(pose);
+  }
+
+  private applyPose(p: GaitPose): void {
+    const { thigh: l1, shin: l2 } = BODY;
+    this.pelvis.position.set(p.hipX, p.hipY, 0);
+    this.pelvis.rotation.set(0, p.pelvisYaw, p.pelvisRoll);
+    this.spine.position.set(p.hipX, p.hipY, 0);
+    this.spine.rotation.set(p.spinePitch, p.spineYaw, p.spineRoll);
+    this.chest.scale.set(1 + p.breath * 0.012, 1, 1 + p.breath * 0.018);
+    this.head.rotation.set(p.headPitch, p.headYaw, -p.spineRoll * 0.5);
+
+    p.legs.forEach((leg, i) => {
+      const { thigh, knee, foot } = this.legs[i];
+      const side = i === 0 ? 1 : -1;
+      // Articulation de hanche, entraînée par la rotation et la bascule du bassin.
+      const jx = p.hipX + side * BODY.hipHalf * Math.cos(p.pelvisYaw);
+      const jy = p.hipY + side * BODY.hipHalf * Math.sin(p.pelvisRoll);
+      const jz = -side * BODY.hipHalf * Math.sin(p.pelvisYaw);
+      thigh.position.set(jx, jy, jz);
+      const rx = leg.ankle.x - jx, ry = leg.ankle.y - jy, rz = leg.ankle.z - jz;
+      // Cinématique inverse à deux segments : le genou plie toujours vers l'avant.
+      const ab = Math.atan2(rx, -ry);
+      const down = Math.hypot(rx, ry);
+      const d = THREE.MathUtils.clamp(Math.hypot(down, rz), 0.25, l1 + l2 - 1e-4);
+      const phi = Math.atan2(rz, down);
+      const beta = Math.acos(THREE.MathUtils.clamp((l1 * l1 + d * d - l2 * l2) / (2 * l1 * d), -1, 1));
+      const kneeBend = Math.PI - Math.acos(THREE.MathUtils.clamp((l1 * l1 + l2 * l2 - d * d) / (2 * l1 * l2), -1, 1));
+      const alpha = phi + beta;
+      thigh.rotation.set(-alpha, leg.yaw * 0.8, ab);
+      knee.rotation.x = kneeBend;
+      foot.rotation.x = leg.pitch + alpha - kneeBend;
+    });
+    p.arms.forEach((arm, i) => {
+      const { shoulder, elbow, side } = this.arms[i];
+      // Les bras sont attachés au buste : on retire sa propre inclinaison pour qu'ils pendent naturellement.
+      shoulder.rotation.set(-arm.pitch + p.spinePitch * 0.6, 0, side * arm.roll);
+      elbow.rotation.x = -arm.elbow;
+    });
   }
 }
 

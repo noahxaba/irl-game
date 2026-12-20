@@ -22,4 +22,6 @@ export default defineConfig({
   plugins: [basicSsl(), versionFile()],
   server: { host: true, port: 5173 },
   preview: { host: true, port: 4173 },
+  // Deux pages : le jeu, et le labo de mouvement (réglage des animations sans la carte).
+  build: { rollupOptions: { input: { main: 'index.html', lab: 'lab.html' } } },
 });
