@@ -2,8 +2,10 @@ import { type LngLat, offsetMeters } from '../core/geo';
 import type { TouchControls } from './touchControls';
 import type { Navigator } from '../map/roads';
 
-// Le modèle est agrandi à 1,85. À mi-course le pas correspond à sa marche.
-export const MAX_SPEED = 8.6;
+// Le modèle est agrandi à 1,85. Allures : marche jusqu'à 2,6 m/s, course jusqu'à 6,5, sprint jusqu'à 12.
+// Les clips capturés suivent jusque-là sans que les pieds glissent (sprint accéléré au plus de 1,35×).
+export const MAX_SPEED = 12;
+const JOG_SPEED = 6.5;
 const MAX_TURN_RATE = 750;
 const TURN_STIFFNESS = 21;
 const angleDiff = (from: number, to: number) => ((to - from + 540) % 360) - 180;
@@ -32,7 +34,9 @@ export class Player {
   }
 
   private steer(diff: number, dt: number): void {
-    const step = Math.sign(diff) * Math.min(MAX_TURN_RATE * dt, Math.abs(diff) * (1 - Math.exp(-TURN_STIFFNESS * dt)));
+    // Lancé à pleine vitesse, le corps pivote moins vite : les courbes s'élargissent.
+    const rate = MAX_TURN_RATE / (1 + Math.max(0, this.speed - 3) * .15);
+    const step = Math.sign(diff) * Math.min(rate * dt, Math.abs(diff) * (1 - Math.exp(-TURN_STIFFNESS * dt)));
 
     this.heading = (this.heading + step + 360) % 360;
   }
@@ -84,7 +88,7 @@ export class Player {
     const steps=Math.ceil(dt*120);
     const h=dt/steps;
     // Marche fine au centre, course à trois quarts, sprint en butée.
-    const target=push<=.5 ? 5.2*push : push<=.8 ? 2.6+10*(push-.5) : 5.6+(MAX_SPEED-5.6)*(push-.8)*5;
+    const target=push<=.5 ? 5.2*push : push<=.8 ? 2.6+(JOG_SPEED-2.6)*(push-.5)/.3 : JOG_SPEED+(MAX_SPEED-JOG_SPEED)*(push-.8)*5;
     const yaw=(want?.heading ?? 0)*Math.PI/180;
     const east=Math.sin(yaw);
     const north=Math.cos(yaw);
@@ -95,10 +99,12 @@ export class Player {
       if(!push && speed<.035){this.stop();break;}
       const alignment=speed>.1 ? (east*v.east+north*v.north)/speed : 1;
       const reversing=push>0 && alignment<-.5 && speed>.35;
-      // Freinage appuyé avant un demi-tour. Le pied extérieur amortit les virages.
-      const tau=!push ? .055 : reversing ? .043 : alignment<.75 ? .074 : target<speed ? .09 : .145;
+      // Départ vif, puis l'élan se construit : plus on va vite, plus il faut de temps pour gagner encore.
+      // Arrêt en quelques pas, plus long lancé à pleine vitesse. Freinage appuyé avant un demi-tour.
+      const tau=!push ? .06+speed*.009 : reversing ? .05 : alignment<.75 ? .08 : target<speed ? .1 : .07+speed*.014;
       const blend=1-Math.exp(-h/tau);
-      const aim=reversing ? 0 : target;
+      // Virage serré lancé : on lève un peu le pied pour tourner, comme en vrai.
+      const aim=reversing ? 0 : alignment<.5 && speed>JOG_SPEED ? Math.min(target,speed*.82) : target;
       const vx=v.east+(east*aim-v.east)*blend;
       const vz=v.north+(north*aim-v.north)*blend;
       const from=this.position;

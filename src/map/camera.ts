@@ -87,7 +87,7 @@ export class FollowCamera {
   update(dt:number, player:Player):void {
     const k = 1 - Math.exp(-8*dt);
     // Anticipation limitée au sprint. Éviter le rebond de caméra à l'arrêt.
-    const lead=this.mode===2 ? 0 : .115*Math.min(1,player.speed/5);
+    const lead=this.mode===2 ? 0 : .14*Math.min(1,player.speed/7);
     const follow=1-Math.exp(-11*dt);
     this.east+=(player.velocity.east*lead-this.east)*follow;
     this.north+=(player.velocity.north*lead-this.north)*follow;
