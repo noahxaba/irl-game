@@ -9,9 +9,9 @@ import '@fontsource/outfit/700.css';
 import './style.css';
 import { Joystick } from './input/joystick';
 import { Player } from './input/location';
-import { GltfCharacter, ProceduralCharacter, type CharacterRig } from './characters/rig';
-import { HERO_MODEL } from './characters/roster';
-import { DEFAULT_APPEARANCE, HAIR_STYLES, SKIN_TONES, loadAppearance } from './characters/appearance';
+import { ProceduralCharacter, type CharacterRig } from './characters/rig';
+import { StylizedCharacter } from './characters/stylized';
+import { DEFAULT_APPEARANCE, HAIR_STYLES, SKIN_TONES, loadAppearance, randomAppearance } from './characters/appearance';
 
 const ORIGIN = { lng: 2.3637, lat: 48.8674 };
 const M_LAT = 111_320;
@@ -79,14 +79,9 @@ const appearance = loadAppearance() ?? DEFAULT_APPEARANCE;
 let hero: CharacterRig = new ProceduralCharacter(appearance);
 hero.object.scale.setScalar(DISPLAY);
 scene.add(hero.object);
-/** Modèle détaillé (GLB) animé par le même moteur de démarche. */
-async function useDetailed(on: boolean): Promise<void> {
-  const next: CharacterRig = on
-    ? await GltfCharacter.load(HERO_MODEL.url, { ...HERO_MODEL.options })
-        // Copie du labo hors du jeu : le modèle y est servi au format glTF texte (.json).
-        .catch(() => GltfCharacter.load(HERO_MODEL.url.replace(/\.glb$/, '.json'), { ...HERO_MODEL.options }))
-        .then((r) => (r.applyAppearance(appearance), r))
-    : new ProceduralCharacter(appearance);
+/** Personnage stylisé (joueurs et PNJ) ou personnage simple construit en code. */
+async function useStylized(on: boolean): Promise<void> {
+  const next: CharacterRig = on ? await StylizedCharacter.create(appearance) : new ProceduralCharacter(appearance);
   next.object.scale.setScalar(DISPLAY);
   scene.remove(hero.object);
   hero.dispose?.();
@@ -103,7 +98,7 @@ const shadow = (r: number) => {
 const heroShadow = shadow(0.52);
 
 // Passants : chacun suit son propre trajet, avec arrêts, reprises et changements d'allure.
-type Npc = { rig: ProceduralCharacter; shadow: THREE.Mesh; x: number; z: number; heading: number; speed: number; t: number; mode: number };
+type Npc = { rig: CharacterRig; shadow: THREE.Mesh; x: number; z: number; heading: number; speed: number; t: number; mode: number };
 const npcs: Npc[] = ['#d47838', '#48878a', '#bf554c', '#324358'].map((color, i) => {
   const rig = new ProceduralCharacter({
     ...DEFAULT_APPEARANCE, skin: SKIN_TONES[(i * 3 + 1) % 7], hairStyle: HAIR_STYLES[i + 1].id,
@@ -143,7 +138,7 @@ panel.innerHTML = '<div style="font-size:16px;color:#ffd278">Labo de mouvement</
 hudRoot.append(panel);
 const speedEl = panel.querySelector('.lab-speed')!;
 let timeScale = 1;
-/** 0 = caméra du jeu, 1 = proche, 2 = de profil (pour juger la démarche), 3 = portrait (face au personnage). */
+/** 0 = caméra du jeu, 1 = proche, 2 = de profil (pour juger la démarche), 3 = portrait (face au personnage), 4 = visage. */
 let camMode = 0;
 const button = (label: string, top: number, onClick: (b: HTMLButtonElement) => void) => {
   const b = document.createElement('button');
@@ -157,19 +152,30 @@ button('Ralenti : non', 12, (b) => {
   timeScale = timeScale === 1 ? 0.3 : 1;
   b.textContent = timeScale === 1 ? 'Ralenti : non' : 'Ralenti : oui';
 });
-const CAM_LABELS = ['Caméra : jeu', 'Caméra : proche', 'Caméra : profil', 'Caméra : portrait'];
+const CAM_LABELS = ['Caméra : jeu', 'Caméra : proche', 'Caméra : profil', 'Caméra : portrait', 'Caméra : visage'];
 button(CAM_LABELS[0], 62, (b) => {
   camMode = (camMode + 1) % CAM_LABELS.length;
   b.textContent = CAM_LABELS[camMode];
 });
 
-const detailed = new URLSearchParams(location.search).get('hero') !== 'simple';
-button(detailed ? 'Modèle : détaillé' : 'Modèle : simple', 112, (b) => {
+const stylized = new URLSearchParams(location.search).get('hero') !== 'simple';
+button(stylized ? 'Modèle : stylisé' : 'Modèle : simple', 112, (b) => {
   const on = b.textContent === 'Modèle : simple';
   b.textContent = '…';
-  void useDetailed(on).then(() => (b.textContent = on ? 'Modèle : détaillé' : 'Modèle : simple'));
+  void useStylized(on).then(() => (b.textContent = on ? 'Modèle : stylisé' : 'Modèle : simple'));
 });
-if (detailed) void useDetailed(true);
+if (stylized) {
+  void useStylized(true).then(() => {
+    // Les passants prennent aussi le personnage stylisé, chacun avec une apparence tirée au hasard.
+    for (const n of npcs) {
+      const rig = new StylizedCharacter(randomAppearance(), false);
+      rig.object.scale.setScalar(1.58);
+      scene.remove(n.rig.object);
+      n.rig = rig;
+      scene.add(rig.object);
+    }
+  });
+}
 
 let bearing = 0;
 let camX = 0, camZ = 0;
@@ -204,7 +210,12 @@ function tick(now: number): void {
   const k = 1 - Math.exp(-8 * realDt);
   camX += (east + player.velocity.east * 0.18 - camX) * k;
   camZ += (-north - player.velocity.north * 0.18 - camZ) * k;
-  if (camMode === 3) {
+  if (camMode === 4) {
+    // Visage : gros plan sur la tête, de trois quarts.
+    const h = (player.heading * Math.PI) / 180 + 0.45;
+    camera.position.set(east + Math.sin(h) * 1.7, 3.0, -north - Math.cos(h) * 1.7);
+    camera.lookAt(east, 2.9, -north);
+  } else if (camMode === 3) {
     // Portrait : face au personnage, à hauteur de buste.
     const h = (player.heading * Math.PI) / 180;
     camera.position.set(east + Math.sin(h) * 4.2, 2.9, -north - Math.cos(h) * 4.2);

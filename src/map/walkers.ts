@@ -1,12 +1,13 @@
 import * as THREE from 'three';
-import {ProceduralCharacter} from '../characters/rig';
-import {DEFAULT_APPEARANCE,SKIN_TONES,HAIR_STYLES} from '../characters/appearance';
+import {ProceduralCharacter,type CharacterRig} from '../characters/rig';
+import {DEFAULT_APPEARANCE,SKIN_TONES,HAIR_STYLES,randomAppearance} from '../characters/appearance';
+import {StylizedCharacter,preloadStylized} from '../characters/stylized';
 
 type Point = {x:number; z:number; dx:number; dz:number};
 type Route = { key:string; score:number; point:(d:number)=>Point; length:number };
 export class Walkers {
   private routes: Route[] = [];
-  private people = ['#d47838','#48878a','#bf554c','#324358','#eaba5b'].map((color,i)=>{
+  private people: CharacterRig[] = ['#d47838','#48878a','#bf554c','#324358','#eaba5b'].map((color,i)=>{
     const rig = new ProceduralCharacter({...DEFAULT_APPEARANCE,skin:SKIN_TONES[(i*3+1)%7],
       hairStyle:HAIR_STYLES[i+1].id,topColor:color,jacketColor:color,jacket:i%2===0,
       pantsColor:i%2?'#383b4a':'#5f554a'},false);
@@ -15,6 +16,21 @@ export class Walkers {
   });
   constructor(scene:THREE.Scene){
     for(const p of this.people){ p.object.visible=false; scene.add(p.object); }
+    // Dès que les corps stylisés sont chargés, chaque passant prend une apparence tirée au hasard.
+    if(new URLSearchParams(location.search).get('hero')!=='simple'){
+      void preloadStylized().then(()=>{
+        this.people=this.people.map((old)=>{
+          const rig=new StylizedCharacter(randomAppearance(),false);
+          rig.object.scale.setScalar(1.58);
+          rig.object.visible=old.object.visible;
+          rig.object.position.copy(old.object.position);
+          rig.object.rotation.copy(old.object.rotation);
+          scene.remove(old.object); old.dispose?.();
+          scene.add(rig.object);
+          return rig;
+        });
+      }).catch((err)=>console.warn('[IRL] Passants stylisés non chargés.',err));
+    }
   }
   begin(){this.routes=[];}
   offer(at:(d:number)=>Point,total:number,half:number,key:string,blocked:(x:number,z:number)=>boolean){

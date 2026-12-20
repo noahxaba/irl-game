@@ -1,5 +1,5 @@
 import {
-  BEARDS, CLOTH_COLORS, HAIR_COLORS, HAIR_STYLES, OUTFITS, SKIN_TONES, randomAppearance,
+  BEARDS, BOTTOMS, CLOTH_COLORS, HAIR_COLORS, HAIR_STYLES, OUTFITS, SKIN_TONES, randomAppearance,
   type Appearance,
 } from '../characters/appearance';
 
@@ -72,7 +72,7 @@ export function openCreator(
       }
       return wrap;
     };
-    const slider = (key: 'build' | 'traits' | 'shoulders' | 'hips' | 'height', min: number, max: number, step: number) => {
+    const slider = (key: 'build' | 'traits' | 'shoulders' | 'hips' | 'height' | 'face' | 'jaw' | 'nose' | 'smile', min: number, max: number, step: number) => {
       const s = el('input', 'slider') as HTMLInputElement;
       s.type = 'range';
       s.min = String(min);
@@ -110,21 +110,16 @@ export function openCreator(
         row('Épaules', slider('shoulders', -1, 1, 0.01)),
         row('Hanches', slider('hips', -1, 1, 0.01)),
       ],
+      Visage: () => [
+        row('Visage (rond ↔ carré)', slider('face', 0, 1, 0.01)),
+        row('Mâchoire', slider('jaw', 0, 1, 0.01)),
+        row('Nez', slider('nose', 0, 1, 0.01)),
+        row('Sourire', slider('smile', 0, 1, 0.01)),
+      ],
       Tenue: () => [
-        row('Haut (modèle détaillé)', chips(OUTFITS, () => a.outfit, (v) => set('outfit', v))),
-        row(
-          'Veste',
-          chips(
-            [
-              { id: 'oui', label: 'Avec' },
-              { id: 'non', label: 'Sans' },
-            ],
-            () => (a.jacket ? 'oui' : 'non'),
-            (v) => set('jacket', v === 'oui'),
-          ),
-        ),
-        row('Couleur veste', swatches(CLOTH_COLORS, 'jacketColor')),
-        row('Haut', swatches(CLOTH_COLORS, 'topColor')),
+        row('Haut', chips(OUTFITS, () => (a.outfit === 'chemise' ? 'tshirt' : a.outfit), (v) => set('outfit', v))),
+        row('Bas', chips(BOTTOMS, () => a.bottom, (v) => set('bottom', v))),
+        row('Couleur du haut', swatches(CLOTH_COLORS, 'topColor')),
         row('Pantalon', swatches(CLOTH_COLORS, 'pantsColor')),
         row('Chaussures', swatches(CLOTH_COLORS, 'shoesColor')),
       ],

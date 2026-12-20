@@ -12,13 +12,38 @@ import { BODY, type GaitPose } from './gait';
 
 type Limb = { upper: THREE.Bone; lower: THREE.Bone; end: THREE.Bone; side: number };
 
-const BONES = {
+/** Noms des os selon le squelette : MakeHuman « default », ou squelette type « mannequin » (Quaternius UBC…). */
+export type BoneMap = {
+  root: string;
+  spine: string[];
+  neck: string;
+  head: string;
+  leg: (s: 'L' | 'R') => string[];
+  arm: (s: 'L' | 'R') => string[];
+  finger: RegExp;
+  thumb: RegExp;
+};
+
+export const MAKEHUMAN_BONES: BoneMap = {
   root: 'root',
   spine: ['spine04', 'spine03', 'spine02', 'spine01'],
   neck: 'neck01',
   head: 'head',
-  leg: (s: string) => [`upperleg01${s}`, `lowerleg01${s}`, `foot${s}`],
-  arm: (s: string) => [`upperarm01${s}`, `lowerarm01${s}`, `wrist${s}`],
+  leg: (s) => [`upperleg01${s}`, `lowerleg01${s}`, `foot${s}`],
+  arm: (s) => [`upperarm01${s}`, `lowerarm01${s}`, `wrist${s}`],
+  finger: /^finger[2-5]-[123][LR]$/,
+  thumb: /^finger1-[23][LR]$/,
+};
+
+export const MANNEQUIN_BONES: BoneMap = {
+  root: 'pelvis',
+  spine: ['spine_01', 'spine_02', 'spine_03'],
+  neck: 'neck_01',
+  head: 'Head',
+  leg: (s) => [`thigh_${s.toLowerCase()}`, `calf_${s.toLowerCase()}`, `foot_${s.toLowerCase()}`],
+  arm: (s) => [`upperarm_${s.toLowerCase()}`, `lowerarm_${s.toLowerCase()}`, `hand_${s.toLowerCase()}`],
+  finger: /^(index|middle|ring|pinky)_0[123]_[lr]$/,
+  thumb: /^thumb_0[23]_[lr]$/,
 };
 
 const _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3(), _v4 = new THREE.Vector3();
@@ -41,18 +66,21 @@ export class SkeletonDriver {
   /** Phalanges (index → auriculaire), et pouce, pour fermer la main. */
   private readonly fingers: THREE.Bone[] = [];
   private readonly thumbs: THREE.Bone[] = [];
+  /** Axe local de flexion des doigts (dépend du squelette). */
+  curlAxis = new THREE.Vector3(1, 0, 0);
   private restHipLocal = new THREE.Vector3();
 
   /** Renvoie null si le squelette n'a pas les os attendus. */
-  static tryCreate(model: THREE.Object3D, character: THREE.Object3D): SkeletonDriver | null {
+  static tryCreate(model: THREE.Object3D, character: THREE.Object3D, map: BoneMap = MAKEHUMAN_BONES): SkeletonDriver | null {
     const names = new Set<string>();
     model.traverse((o) => names.add(o.name));
-    const needed = [BONES.root, ...BONES.spine, BONES.neck, BONES.head, ...BONES.leg('L'), ...BONES.leg('R'), ...BONES.arm('L'), ...BONES.arm('R')];
+    const needed = [map.root, ...map.spine, map.neck, map.head, ...map.leg('L'), ...map.leg('R'), ...map.arm('L'), ...map.arm('R')];
     if (!needed.every((n) => names.has(n))) return null;
-    return new SkeletonDriver(model, character);
+    return new SkeletonDriver(model, character, map);
   }
 
-  private constructor(model: THREE.Object3D, private readonly character: THREE.Object3D) {
+  private constructor(model: THREE.Object3D, private readonly character: THREE.Object3D, map: BoneMap) {
+    const BONES = map;
     model.traverse((o) => {
       if ((o as THREE.Bone).isBone) {
         const b = o as THREE.Bone;
@@ -73,8 +101,8 @@ export class SkeletonDriver {
       this.arms.push({ upper: au, lower: al, end: ae, side });
     }
     for (const [name, b] of this.bones) {
-      if (/^finger[2-5]-[123][LR]$/.test(name)) this.fingers.push(b);
-      else if (/^finger1-[23][LR]$/.test(name)) this.thumbs.push(b);
+      if (map.finger.test(name)) this.fingers.push(b);
+      else if (map.thumb.test(name)) this.thumbs.push(b);
     }
     this.measure();
   }
@@ -185,9 +213,9 @@ export class SkeletonDriver {
 
     // Mains : détendues au repos, poings souples en courant.
     const curl = 0.35 + 0.75 * p.fist;
-    const qf = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), curl);
+    const qf = new THREE.Quaternion().setFromAxisAngle(this.curlAxis, curl);
     for (const f of this.fingers) f.quaternion.multiply(qf);
-    const qt = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), curl * 0.5);
+    const qt = new THREE.Quaternion().setFromAxisAngle(this.curlAxis, curl * 0.5);
     for (const t of this.thumbs) t.quaternion.multiply(qt);
 
     // 5. Bras : direction du bras puis de l'avant-bras (coude plié vers l'avant).

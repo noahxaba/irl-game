@@ -5,8 +5,9 @@
  */
 export type HairStyle = 'rase' | 'court' | 'boucles' | 'afro' | 'queue' | 'long';
 export type Beard = 'aucune' | 'legere' | 'pleine';
-/** Haut du modèle détaillé : chemise à manches, ou débardeur (bras nus). */
-export type Outfit = 'debardeur' | 'chemise';
+/** Haut : débardeur, t-shirt, sweat à manches longues (« chemise » = ancien nom du t-shirt). */
+export type Outfit = 'debardeur' | 'tshirt' | 'sweat' | 'chemise';
+export type Bottom = 'pantalon' | 'short';
 
 export type Appearance = {
   name: string;
@@ -24,6 +25,12 @@ export type Appearance = {
   /** Taille en mètres */
   height: number;
   outfit: Outfit;
+  bottom: Bottom;
+  /** Forme du visage, 0..1 chacun (rond ↔ carré, mâchoire fine ↔ large, nez fin ↔ large, sourire). */
+  face: number;
+  jaw: number;
+  nose: number;
+  smile: number;
   jacket: boolean;
   jacketColor: string;
   topColor: string;
@@ -45,7 +52,12 @@ export const HAIR_STYLES: { id: HairStyle; label: string }[] = [
 ];
 export const OUTFITS: { id: Outfit; label: string }[] = [
   { id: 'debardeur', label: 'Débardeur' },
-  { id: 'chemise', label: 'Chemise' },
+  { id: 'tshirt', label: 'T-shirt' },
+  { id: 'sweat', label: 'Sweat' },
+];
+export const BOTTOMS: { id: Bottom; label: string }[] = [
+  { id: 'pantalon', label: 'Pantalon' },
+  { id: 'short', label: 'Short' },
 ];
 export const BEARDS: { id: Beard; label: string }[] = [
   { id: 'aucune', label: 'Aucune' },
@@ -64,7 +76,12 @@ export const DEFAULT_APPEARANCE: Appearance = {
   shoulders: 0.2,
   hips: 0,
   height: 1.78,
-  outfit: 'debardeur',
+  outfit: 'tshirt',
+  bottom: 'pantalon',
+  face: 0.5,
+  jaw: 0.5,
+  nose: 0.3,
+  smile: 0.2,
   jacket: true,
   jacketColor: '#1fb5a8',
   topColor: '#fff4ea',
@@ -90,18 +107,25 @@ export function saveAppearance(a: Appearance): void {
 /** Tire une apparence au hasard (bouton « Aléatoire »). */
 export function randomAppearance(name = ''): Appearance {
   const pick = <T>(arr: readonly T[]) => arr[Math.floor(Math.random() * arr.length)];
+  const traits = Math.random();
   return {
     name,
     skin: pick(SKIN_TONES),
     hairStyle: pick(HAIR_STYLES).id,
     hairColor: pick(HAIR_COLORS.slice(0, 6)),
-    beard: pick(BEARDS).id,
+    // Barbe surtout chez les silhouettes masculines (traits ≥ 0,5).
+    beard: traits < 0.5 ? 'aucune' : pick(BEARDS).id,
     build: Math.random(),
-    traits: Math.random(),
+    traits,
     shoulders: Math.random() * 2 - 1,
     hips: Math.random() * 2 - 1,
     height: 1.6 + Math.random() * 0.32,
     outfit: pick(OUTFITS).id,
+    bottom: Math.random() < 0.75 ? 'pantalon' : 'short',
+    face: Math.random(),
+    jaw: Math.random(),
+    nose: Math.random(),
+    smile: Math.random() * 0.6,
     jacket: Math.random() > 0.3,
     jacketColor: pick(CLOTH_COLORS),
     topColor: pick(CLOTH_COLORS),
