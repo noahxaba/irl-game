@@ -540,7 +540,7 @@ function buildHairVolume(a: Appearance, model: THREE.Object3D, m: Marks): THREE.
   mat.customProgramCacheKey = () => 'meches';
   const ink = new THREE.MeshBasicMaterial({ color: INK, side: THREE.BackSide });
   ink.onBeforeCompile = (sh) => {
-    sh.vertexShader = sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  transformed += normalize(objectNormal) * 0.005;');
+    sh.vertexShader = sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  transformed += normalize(normal) * 0.005;');
   };
   ink.customProgramCacheKey = () => 'meches-contour';
   const g = new THREE.Group();
