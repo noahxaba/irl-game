@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
     <meta http-equiv="Cache-Control" content="no-cache" />
-    <meta name="theme-color" content="#a6bbc3" />
+    <meta name="theme-color" content="#27244f" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="mobile-web-app-capable" content="yes" />
@@ -26,6 +26,27 @@
       html.ios-game #hud {
         --safe: var(--app-top, env(safe-area-inset-top, 0px));
       }
+      /* Match the SVG's own 480:1000 viewport even when dvh differs from the HUD. */
+      body #hud .irl-intro {background:linear-gradient(#27244f,#091725)}
+      body #hud .irl-intro .irl-art {
+        width:auto;
+        height:100%;
+        aspect-ratio:480 / 1000;
+        max-width:none;
+        overflow:visible;
+      }
+      html.ios-game:has(.irl-intro), html.ios-game:has(.irl-intro) body {
+        background-color:#27244f;
+      }
+      /* Blend only when iOS owns the strip above the game. */
+      html.ios-inset #map::after {
+        content:"";
+        position:absolute;
+        inset:0 0 auto;
+        height:32px;
+        background:linear-gradient(#a6bbc3,rgba(166,187,195,0));
+        pointer-events:none;
+      }
     </style>
     <script>
       // iPhone Home Screen may already exclude the status bar from innerHeight.
@@ -35,7 +56,7 @@
         probe.style.cssText = 'position:fixed;visibility:hidden;pointer-events:none;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)';
         function fitGame() {
           if (!document.body || innerWidth > innerHeight || !innerHeight) {
-            root.classList.remove('ios-game');
+            root.classList.remove('ios-game','ios-inset');
             return;
           }
           root.classList.add('ios-game');
@@ -44,14 +65,19 @@
           const top = parseFloat(css.paddingTop) || 0;
           const bottom = parseFloat(css.paddingBottom) || 0;
           probe.remove();
-          const gap = screen.height - innerHeight;
+          const viewport = window.visualViewport;
+          const visible = viewport && viewport.scale === 1 ? Math.round(viewport.height) : innerHeight;
+          const height = visible < innerHeight && innerHeight - visible <= 100 ? visible : innerHeight;
+          const gap = screen.height - height;
+          root.classList.toggle('ios-inset', gap >= 18 && gap <= 100);
           // Keep the notch inset on edge-to-edge displays and on keyboard resize.
           const insetByOS = top > 0 && Math.abs(screen.width - innerWidth) <= 1 &&
             (Math.abs(gap - top) <= 2 || Math.abs(gap - top - bottom) <= 2);
           root.style.setProperty('--app-top', (insetByOS ? 0 : top) + 'px');
-          root.style.setProperty('--app-height', innerHeight + 'px');
+          root.style.setProperty('--app-height', height + 'px');
         }
         document.addEventListener('DOMContentLoaded', fitGame, {once:true});
+        window.visualViewport?.addEventListener('resize', () => requestAnimationFrame(fitGame));
         for (const event of ['pageshow', 'resize', 'orientationchange']) {
           window.addEventListener(event, () => requestAnimationFrame(fitGame));
         }
@@ -61,6 +87,21 @@
   <body>
     <div id="map"></div>
     <div id="hud"></div>
+    <script>
+      const theme = document.querySelector('meta[name="theme-color"]');
+      const hudRoot = document.getElementById('hud');
+      const themeWatch = new MutationObserver(() => {
+        if (!hudRoot.querySelector('.irl-intro')) return;
+        themeWatch.disconnect();
+        const onStart = new MutationObserver(() => {
+          if (hudRoot.querySelector('.irl-intro')) return;
+          theme.content = '#a6bbc3';
+          onStart.disconnect();
+        });
+        onStart.observe(hudRoot, {childList:true, subtree:true});
+      });
+      themeWatch.observe(hudRoot, {childList:true, subtree:true});
+    </script>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>
