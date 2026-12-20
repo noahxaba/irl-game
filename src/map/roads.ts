@@ -31,6 +31,7 @@ type Seg = { ax: number; az: number; bx: number; bz: number; dx: number; dz: num
 
 export interface Navigator {
   constrain(from: LngLat, to: LngLat): LngLat;
+  rearClearance?(p:LngLat,bearing:number):number;
 }
 
 export class RoadNetwork implements Navigator {
@@ -173,6 +174,19 @@ export class RoadNetwork implements Navigator {
           res.push({ s, px, pz, d, out: d - s.half });
         }
     return res;
+  }
+
+  // Distance libre derrière le joueur, en tenant compte des cours intérieures.
+  rearClearance(p:LngLat,bearing:number):number{
+    if(!this.ready)return Infinity;
+    const [x,z]=this.toLocal(p), angle=bearing*Math.PI/180;
+    const dx=-Math.sin(angle), dz=Math.cos(angle);
+    for(let d=.25;d<=16;d+=.5){
+      const a=x+d*dx,b=z+d*dz;
+      const candidates=this.wallCells.get(Math.floor(a/CELL)+','+Math.floor(b/CELL));
+      if(candidates?.some(r=>inArea(r[0],a,b)&&!r.some((hole,i)=>i>0&&inArea(hole,a,b))))return d;
+    }
+    return Infinity;
   }
 
   constrain(from: LngLat, to: LngLat): LngLat {

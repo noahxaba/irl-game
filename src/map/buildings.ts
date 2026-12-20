@@ -73,7 +73,12 @@ export function buildingGeometry(list: Footprint[]): THREE.BufferGeometry {
   const fabric=['#ad4536','#26756e','#285075','#c4853a'].map(c=>new THREE.Color(c));
   const edge=new THREE.Color('#f5e1bf');
   const iron=new THREE.Color('#344047');
-  for (const b of list) {
+  // Un pan mitoyen n'est émis qu'une fois pour une même base. Le volume
+  // le plus haut gagne, puis la graine géographique départage les ex æquo.
+  const walls=new Set<string>();
+  const pointKey=(x:number,z:number)=>Math.round(x*100)+','+Math.round(z*100);
+  const ordered=list.slice().sort((a,b)=>b.height-a.height || a.seed-b.seed);
+  for (const b of ordered) {
     const st = styleFor(b);
     const top = b.height, y0 = b.base;
     // aA : u (m, continu le long de la façade), t (m depuis le coin), longueur du mur, type (0 mur, 1 toit)
@@ -95,6 +100,10 @@ export function buildingGeometry(list: Footprint[]): THREE.BufferGeometry {
         const [bx, bz] = ring[(i + 1) % ring.length];
         const len = Math.hypot(bx - ax, bz - az);
         if (len < 0.05) continue;
+        const a=pointKey(ax,az), end=pointKey(bx,bz);
+        const key=y0+':'+(a<end?a+'/'+end:end+'/'+a);
+        const duplicate=walls.has(key);
+        walls.add(key);
         let nx = (bz - az) / len, nz = -(bx - ax) / len;
         // La normale doit sortir du bâtiment : vers l'extérieur du contour, vers l'intérieur d'une cour.
         const inside = inRing(ring, (ax + bx) / 2 + nx * 0.05, (az + bz) / 2 + nz * 0.05);
@@ -102,6 +111,10 @@ export function buildingGeometry(list: Footprint[]): THREE.BufferGeometry {
         // Travées centrées sur chaque pan de mur.
         const n = Math.max(1, Math.floor(len / st.bay));
         const u0 = u - (len - n * st.bay) / 2;
+        if(duplicate){
+          u+=Math.ceil(len/st.bay+1)*st.bay;
+          continue;
+        }
         const c = st.wall;
         v(ax, y0, az, nx, 0, nz, c, u0, 0, len, 0);
         v(bx, y0, bz, nx, 0, nz, c, u0 + len, len, len, 0);
@@ -316,7 +329,7 @@ if (vA.w < 0.5) {
   float inkV = 1.0 - smoothstep(0.0, max(0.001, fwidth(dt) * 1.35), dt);
   float dTop = top - y;
   float inkT = 1.0 - smoothstep(0.0, max(0.001, fwidth(dTop) * 1.5), dTop);
-  col = mix(col, INK, max(inkV, inkT) * 0.85);
+  col = mix(col, INK, max(inkV, inkT) * mix(.2,.8,detail));
   diffuseColor.rgb = col;
 } else if(vA.w > 1.5) {
   if(vA.w > 3.5){
@@ -325,7 +338,8 @@ if (vA.w < 0.5) {
     if(show<.35 || fract(rail)>.18)discard;
   } else if(vA.w > 2.5) {
     float fabricU=vA.x*1.65;
-    float stripe=mix(.5,smoothstep(.43,.50,fract(fabricU)),aa(fabricU));
+    float transition=max(.01,.5*fwidth(fabricU));
+    float stripe=mix(.5,smoothstep(-transition,transition,abs(fract(fabricU+.25)-.5)-.25),aa(fabricU));
     diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.93,.81,.62),.82*stripe);
   }
 } else {
@@ -346,7 +360,7 @@ export function buildingMaterial(): THREE.MeshToonMaterial {
       .replace('#include <common>', '#include <common>\nattribute vec4 aA; attribute vec4 aB; attribute vec4 aC;\nvarying vec4 vA; flat varying vec4 vB; flat varying vec4 vC; varying vec3 vPos;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvA = aA; vB = aB; vC = aC; vPos = position;')
       // Deux murs au même endroit (parties d'un même immeuble) : le plus haut passe devant, sans clignoter.
-      .replace('#include <project_vertex>', '#include <project_vertex>\ngl_Position.z -= min(aB.x, 80.0) * 1.0e-7 * gl_Position.w;');
+      .replace('#include <project_vertex>', '#include <project_vertex>\ngl_Position.z -= (min(aB.x, 80.0) + fract(aC.w * .618034) * 7.0) * 1.0e-7 * gl_Position.w;');
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>\n${FRAG_HEAD}`)
       .replace('#include <color_fragment>', `#include <color_fragment>\n${FRAG_BODY}`)

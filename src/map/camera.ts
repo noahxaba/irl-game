@@ -18,6 +18,9 @@ export class FollowCamera {
   private targetPitch = this.pitch;
   private targetZoom = this.zoom;
   private align: number | null = null;
+  private manual=0;
+  private lastStick=0;
+  private obstruction=0;
   private east = 0;
   private north = 0;
   constructor(private readonly map:MlMap, private readonly input:Joystick, root:HTMLElement) {
@@ -47,10 +50,23 @@ export class FollowCamera {
     reset.onclick = () => { input.recenter = true; };
     root.append(switcher, reset);
   }
-  // Le cap reste indépendant du mouvement, sauf demande explicite de recentrage.
+  // Le suivi automatique ne modifie pas la trajectoire demandée.
   orient(dt:number, player:Player):void {
     const i = this.input;
-    if (i.recenter) this.align = player.heading;
+    const {x,y}=i.value;
+    const stick=Math.atan2(x,y)*180/Math.PI;
+    if(i.looking || i.yaw || i.tilt || i.zoom)this.manual=1.35;
+    else this.manual=Math.max(0,this.manual-dt);
+    if(i.recenter){this.align=player.heading;this.manual=.55;i.travelOffset=0;}
+    if(y<=0 || this.mode===2 || Math.sign(stick)!==Math.sign(this.lastStick))i.travelOffset=0;
+    else if(Math.abs(stick)<Math.abs(this.lastStick))i.travelOffset*=stick/this.lastStick;
+    this.lastStick=stick;
+    if(!this.manual && this.align===null && this.mode!==2 && y>.24 && player.speed>1 && this.zoom>18.6){
+      const delta=stick+i.travelOffset;
+      const turn=clamp(delta*(1-Math.exp(-dt*2.15)),-58*dt,58*dt);
+      this.bearing+=turn;
+      i.travelOffset-=turn;
+    }
     if (i.yaw) this.align = null;
     this.bearing += i.yaw;
     if (this.align !== null) {
@@ -67,7 +83,7 @@ export class FollowCamera {
   update(dt:number, player:Player):void {
     const k = 1 - Math.exp(-8*dt);
     // Anticipation limitée au sprint. Éviter le rebond de caméra à l'arrêt.
-    const lead=.084*Math.min(1,player.speed/5);
+    const lead=this.mode===2 ? 0 : .115*Math.min(1,player.speed/5);
     const follow=1-Math.exp(-11*dt);
     this.east+=(player.velocity.east*lead-this.east)*follow;
     this.north+=(player.velocity.north*lead-this.north)*follow;
@@ -78,8 +94,13 @@ export class FollowCamera {
     // Redresser progressivement la vue d'ensemble pour garder le joueur devant les toits.
     const t=clamp((this.zoom-16.5)/3.45,0,1);
     const pitchLimit=18+58*t*t*(3-2*t);
+    const clear=edit || this.mode===2 ? Infinity : player.nav?.rearClearance?.(player.position,this.bearing)??Infinity;
+    // Monter à proximité d'une façade et redescendre plus lentement en la quittant.
+    const lift=clamp((16-clear)/14,0,1);
+    this.obstruction+=(lift-this.obstruction)*(1-Math.exp(-dt*(lift>this.obstruction?9:3)));
+    const safePitch=76-45*this.obstruction;
     this.map.jumpTo({center:[c.lng,c.lat],bearing:this.bearing,zoom:this.focusZoom ?? this.zoom,
-      pitch:edit ? 72 : Math.min(this.pitch,pitchLimit), padding:{top:edit ? 0 : Math.round(innerHeight*.19),
+      pitch:edit ? 72 : Math.min(this.pitch,pitchLimit,safePitch), padding:{top:edit ? 0 : Math.round(innerHeight*.19),
         bottom:edit ? Math.round(innerHeight*.5) : 0,left:0,right:0}});
   }
 }

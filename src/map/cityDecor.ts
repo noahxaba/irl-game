@@ -445,6 +445,12 @@ export class CityDecorLayer implements CustomLayerInterface {
     const buildings = new RingGrid();
     const footprints: Footprint[] = [];
     const seenB = new Map<string, Footprint>();
+    // Même identité pour les différentes découpes d'un bâtiment OSM.
+    const buildingSeed=(id:string)=>{
+      let hash=17;
+      for(let i=0;i<id.length;i++)hash=(Math.imul(hash,31)+id.charCodeAt(i))>>>0;
+      return hash%99991;
+    };
     for (const f of q('building')) {
       // Contour d'un immeuble décrit aussi par ses « parties » : on ne dessine que les parties (sinon deux murs au même endroit scintillent).
       if (f.properties?.hide_3d) continue;
@@ -469,7 +475,7 @@ export class CityDecorLayer implements CustomLayerInterface {
           continue;
         }
         const holes = (poly.slice(1) as number[][][]).map((h) => clipRing(h, tb)).filter((h) => h.length >= 3).map((h) => h.map(local));
-        const seed = Math.abs((Math.round(wx((r.minX + r.maxX) / 2) / 2) % 100003) * 31 + (Math.round(wz((r.minZ + r.maxZ) / 2) / 2) % 100019) * 17) % 99991;
+        const seed=buildingSeed(f.id!=null && f.id!==0 ? 'osm:'+f.id : key);
         if (pts.some((p: Pt) => near(p, 80))) buildings.add(r);
         const fp: Footprint = { outer: pts, holes, height, base, seed };
         seenB.set(key, fp);
