@@ -1,3 +1,4 @@
+import { DistrictUI } from './map/district';
 import { installSurfaces } from './map/surfaces';
 import * as maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
@@ -73,6 +74,12 @@ function applyAppearance(a: Appearance): void {
   hud.setProfile(a);
 }
 applyAppearance(appearance);
+const district = new DistrictUI(map, roads, hud.root, () => appearance, look => {
+  const next = { ...appearance, ...look };
+  saveAppearance(next);
+  appearance = next;
+  applyAppearance(next);
+});
 
 /** Ouvre l'écran de création (au premier lancement, ou depuis le menu). */
 async function editCharacter(firstTime: boolean): Promise<void> {
@@ -225,6 +232,7 @@ function tick(now: number): void {
     }
   }
   camera.update(dt, player);
+  district.tick(player.position, paused);
   if (moving && !paused) story.check(player.position);
   if (objectiveTarget) {
     const d = distanceMeters(player.position, objectiveTarget);
