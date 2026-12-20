@@ -85,7 +85,7 @@ export class Lobby{
       gps.prepend(icon('gps'));
       const ios=/iPhone|iPad|iPod/.test(navigator.userAgent);
       const installed=(navigator as Navigator & {standalone?:boolean}).standalone || matchMedia('(display-mode: standalone)').matches;
-      this.choices.replaceChildren(start,gps,div('irl-tip',ios&&!installed?'Pour jouer sans la barre Safari, touche Partager puis Sur l’écran d’accueil.':'À gauche, déplace-toi. À droite, oriente la caméra.'));
+      this.choices.replaceChildren(start,gps,div('irl-tip',ios&&!installed?'Pour jouer sans la barre Safari, touche Partager puis Sur l’écran d’accueil.':'Touche la carte pour y aller, garde le doigt appuyé pour avancer.'));
       start.focus({preventScroll:true});
     });
   }

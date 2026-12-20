@@ -32,6 +32,7 @@ type Seg = { ax: number; az: number; bx: number; bz: number; dx: number; dz: num
 export interface Navigator {
   constrain(from: LngLat, to: LngLat): LngLat;
   rearClearance?(p:LngLat,bearing:number):number;
+  route?(from: LngLat, to: LngLat): LngLat[] | null;
 }
 
 export class RoadNetwork implements Navigator {
@@ -234,6 +235,74 @@ export class RoadNetwork implements Navigator {
     }
     if(seatContact(this.map,this.om,px,pz,x,z) || near.some(r=>inside(r,x,z)&&!inside(r,px,pz)))return from;
     return x===tx && z===tz ? to : this.toLngLat(x,z);
+  }
+
+  /**
+   * Itinéraire à pied par les rues chargées, de `from` jusqu'à `to`.
+   * Renvoie la liste des points à suivre (le premier n'est pas la position de départ), ou null.
+   */
+  route(from: LngLat, to: LngLat): LngLat[] | null {
+    if (!this.ready) return null;
+    const [fx, fz] = this.toLocal(from);
+    const [tx, tz] = this.toLocal(to);
+    const nearest = (x: number, z: number) => {
+      let best: { s: Seg; px: number; pz: number; out: number } | null = null;
+      for (const c of this.around(x, z, 120)) if (!best || c.out < best.out) best = c;
+      return best;
+    };
+    const a = nearest(fx, fz), b = nearest(tx, tz);
+    if (!a || !b) return null;
+    // Point d'arrivée : là où l'on a touché s'il est praticable, sinon le bord de rue le plus proche.
+    const end: Array<[number, number]> = b.out <= 0 ? [[b.px, b.pz], [tx, tz]] : [[b.px, b.pz]];
+    if (a.s === b.s || Math.hypot(tx - fx, tz - fz) < 6) return end.map(([x, z]) => this.toLngLat(x, z));
+    // Graphe des carrefours : sommets arrondis au mètre, pour recoller les tuiles.
+    const key = (x: number, z: number) => `${Math.round(x)},${Math.round(z)}`;
+    const nodes = new Map<string, { x: number; z: number; links: Array<[string, number]> }>();
+    const node = (x: number, z: number) => {
+      const k = key(x, z);
+      let n = nodes.get(k);
+      if (!n) nodes.set(k, (n = { x, z, links: [] }));
+      return k;
+    };
+    for (const s of this.segs) {
+      const u = node(s.ax, s.az), v = node(s.bx, s.bz);
+      nodes.get(u)!.links.push([v, s.len]);
+      nodes.get(v)!.links.push([u, s.len]);
+    }
+    // A* depuis les deux bouts du segment de départ vers ceux du segment d'arrivée.
+    const START = '#start';
+    const goalCost = new Map<string, number>([
+      [key(b.s.ax, b.s.az), Math.hypot(b.px - b.s.ax, b.pz - b.s.az)],
+      [key(b.s.bx, b.s.bz), Math.hypot(b.px - b.s.bx, b.pz - b.s.bz)],
+    ]);
+    const dist = new Map<string, number>(), prev = new Map<string, string>();
+    const open: Array<[number, string]> = [];
+    const h = (k: string) => { const n = nodes.get(k)!; return Math.hypot(n.x - b.px, n.z - b.pz); };
+    for (const [x, z] of [[a.s.ax, a.s.az], [a.s.bx, a.s.bz]]) {
+      const k = key(x, z), d = Math.hypot(a.px - x, a.pz - z);
+      if (d < (dist.get(k) ?? Infinity)) { dist.set(k, d); prev.set(k, START); open.push([d + h(k), k]); }
+    }
+    let best = Infinity, last = '';
+    let guard = 0;
+    while (open.length && guard++ < 40000) {
+      let m = 0;
+      for (let i = 1; i < open.length; i++) if (open[i][0] < open[m][0]) m = i;
+      const [f, k] = open[m];
+      open[m] = open[open.length - 1];
+      open.pop();
+      if (f >= best) break;
+      const d = dist.get(k)!;
+      const g = goalCost.get(k);
+      if (g !== undefined && d + g < best) { best = d + g; last = k; }
+      for (const [v, len] of nodes.get(k)!.links) {
+        const nd = d + len;
+        if (nd < (dist.get(v) ?? Infinity)) { dist.set(v, nd); prev.set(v, k); open.push([nd + h(v), v]); }
+      }
+    }
+    if (!last) return null;
+    const pts: Array<[number, number]> = [];
+    for (let k: string | undefined = last; k && k !== START; k = prev.get(k)) { const n = nodes.get(k)!; pts.unshift([n.x, n.z]); }
+    return [...pts, ...end].map(([x, z]) => this.toLngLat(x, z));
   }
 
   /** Point de rue le plus proche (après une téléportation), ou null si rien autour. */

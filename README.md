@@ -31,7 +31,7 @@ Chaque push sur `main` publie automatiquement le jeu (GitHub Actions). L'adresse
 
 ## Contrôles
 
-- **Règle d'or** : la caméra suit toujours le joueur et le joystick est toujours affiché (ou ZQSD / flèches au clavier).
+- **Règle d'or** : la caméra suit toujours le joueur et se place derrière lui dans le sens de la marche. Pas de joystick : toucher la carte = y aller par les rues, doigt appuyé = avancer vers le doigt, deux doigts = zoomer / pivoter (ZQSD / flèches au clavier).
 - Tout le jeu se joue en déplacement libre. Au lancement, tu choisis : te téléporter à ta vraie position (GPS) ou reprendre où tu étais.
 - **☰** permet aussi de se téléporter à sa position en cours de partie.
 - **✦** affiche la mission en cours.
@@ -42,7 +42,7 @@ Chaque push sur `main` publie automatiquement le jeu (GitHub Actions). L'adresse
 ```
 src/
   core/    géométrie (distances, caps) et sauvegarde locale
-  input/   GPS, simulation et joystick
+  input/   GPS, simulation et commandes tactiles
   map/     style de la carte (OpenStreetMap) et personnage 3D (Three.js)
   story/   chapitres du mode histoire (données) et moteur de progression
   ui/      interface : objectif, dialogues, menus

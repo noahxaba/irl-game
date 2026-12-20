@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import '@fontsource/outfit/400.css';
 import '@fontsource/outfit/700.css';
 import './style.css';
-import { Joystick } from './input/joystick';
+import { TouchControls } from './input/touchControls';
 import { Player } from './input/location';
 import { ProceduralCharacter, type CharacterRig } from './characters/rig';
 import { StylizedCharacter } from './characters/stylized';
@@ -73,8 +73,10 @@ for (let i = 0; i < 40; i++) {
   scene.add(m);
 }
 
-const joystick = new Joystick(container, hudRoot);
-const player = new Player(ORIGIN, joystick, false);
+let bearing = 0;
+// Labo sans carte : l'appui long avance dans la direction du doigt vue à l'écran.
+const controls = new TouchControls(container, hudRoot, { pick: () => null, player: () => player.position, bearing: () => bearing });
+const player = new Player(ORIGIN, controls, false);
 const appearance = loadAppearance() ?? DEFAULT_APPEARANCE;
 let hero: CharacterRig = new ProceduralCharacter(appearance);
 hero.object.scale.setScalar(DISPLAY);
@@ -177,7 +179,6 @@ if (stylized) {
   });
 }
 
-let bearing = 0;
 let camX = 0, camZ = 0;
 function resize(): void {
   renderer.setSize(innerWidth, innerHeight);
@@ -192,9 +193,10 @@ function tick(now: number): void {
   const realDt = Math.min(0.1, (now - last) / 1000);
   last = now;
   const dt = realDt * timeScale;
-  bearing = (bearing + joystick.yaw + 360) % 360;
-  joystick.yaw = joystick.tilt = joystick.zoom = 0;
-  if (joystick.recenter) { bearing = player.heading; joystick.recenter = false; }
+  bearing = (bearing + controls.yaw + 360) % 360;
+  controls.yaw = controls.tilt = controls.zoom = 0;
+  if (controls.recenter) { bearing = player.heading; controls.recenter = false; }
+  controls.tick();
   player.update(dt, bearing);
   const east = (player.position.lng - ORIGIN.lng) * M_LNG;
   const north = (player.position.lat - ORIGIN.lat) * M_LAT;

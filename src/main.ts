@@ -11,7 +11,8 @@ import './style.css';
 import { type LngLat } from './core/geo';
 import { Lobby } from './map/lobby';
 import { BUILD_ID, watchForUpdates } from './core/update';
-import { Joystick } from './input/joystick';
+import { TouchControls } from './input/touchControls';
+import { distanceMeters } from './core/geo';
 import { Player } from './input/location';
 import { AvatarLayer } from './map/avatarLayer';
 import { CityDecorLayer } from './map/cityDecor';
@@ -36,8 +37,23 @@ const savedStart = Player.lastPosition();
 const start = savedStart ?? DEFAULT_START;
 
 const hud = new Hud(document.getElementById('hud')!);
-const joystick = new Joystick(document.getElementById('map')!, hud.root);
-const player = new Player(start, joystick);
+// Déplacement au doigt : toucher la carte pour y aller, garder le doigt appuyé pour avancer.
+const controls = new TouchControls(document.getElementById('map')!, hud.root, {
+  pick: (x, y) => {
+    const ll = map.unproject([x, y]);
+    const p = { lng: ll.lng, lat: ll.lat };
+    // Au-dessus de l'horizon, le point touché part très loin : on l'ignore.
+    return distanceMeters(player.position, p) < 400 ? p : null;
+  },
+  route: (from, to) => roads.route(from, to),
+  player: () => player.position,
+  bearing: () => camera.bearing,
+  showTarget: (p) => {
+    if (!p) { targetMarker.remove(); return; }
+    targetMarker.setLngLat([p.lng, p.lat]).addTo(map);
+  },
+});
+const player = new Player(start, controls);
 
 const map = new maplibregl.Map({
   container: 'map',
@@ -57,7 +73,10 @@ const map = new maplibregl.Map({
   // Anticrénelage matériel : arêtes des immeubles et poteaux nets, sans scintillement.
   canvasContextAttributes: { antialias: true },
 });
-const camera = new FollowCamera(map, joystick, hud.root);
+const camera = new FollowCamera(map, controls, hud.root);
+const targetEl = document.createElement('div');
+targetEl.className = 'move-target';
+const targetMarker = new maplibregl.Marker({ element: targetEl, pitchAlignment: 'map', rotationAlignment: 'map' });
 
 const avatar = new AvatarLayer(player.position);
 const decor = new CityDecorLayer(player.position);
@@ -176,12 +195,12 @@ let last = performance.now();
 function tick(now: number): void {
   const dt = Math.min(0.1, (now - last) / 1000);
   last = now;
-  // Joystick relatif à l'écran tel qu'il est maintenant : le doigt indique toujours la direction vue à l'écran.
   if (!paused && !hud.root.querySelector('.overlay')) {
+    controls.tick();
     camera.orient(dt, player);
     player.update(dt, camera.bearing);
   } else {
-    joystick.reset();
+    controls.reset();
     player.stop();
   }
   avatar.setPose(player.position, player.heading, player.speed, dt, player.turnRate);

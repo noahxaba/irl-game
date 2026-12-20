@@ -14,7 +14,7 @@ Le mode GPS (le personnage suit tes pas) reste une option.
 5. **Original** : aucun nom, personnage, logo ou contenu d'une licence existante.
 
 ## Boucle de jeu (cible)
-Carte → objectif → déplacement libre (joystick) → arrivée → dialogue / scène d'action → récompense
+Carte → objectif → déplacement libre (toucher la carte ou doigt appuyé) → arrivée → dialogue / scène d'action → récompense
 (argent, réputation, équipement) → objectif suivant.
 
 ## Règles de sécurité et de lieux

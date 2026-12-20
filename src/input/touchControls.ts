@@ -1,0 +1,251 @@
+import { bearingDeg, distanceMeters, type LngLat } from '../core/geo';
+
+/**
+ * Déplacement sans joystick.
+ * - Toucher la carte (appui bref) : le personnage s'y rend en suivant les rues.
+ * - Garder le doigt appuyé : il avance vers le doigt, et continue tant que le doigt reste posé.
+ *   La direction est figée dans le monde : la caméra peut tourner derrière lui sans le faire tourner en rond.
+ * - Deux doigts : pincer pour zoomer, tourner pour pivoter la vue.
+ * Clavier (ZQSD / flèches) et clic droit pour regarder restent disponibles sur ordinateur.
+ */
+
+/** Ce que le jeu fournit pour relier l'écran et la carte. */
+export interface TouchWorld {
+  /** Point de la carte sous un point de l'écran. */
+  pick(x: number, y: number): LngLat | null;
+  /** Itinéraire par les rues (sans le point de départ). */
+  route?(from: LngLat, to: LngLat): LngLat[] | null;
+  /** Position actuelle du joueur. */
+  player(): LngLat;
+  /** Orientation actuelle de la caméra (degrés). */
+  bearing(): number;
+  /** Destination affichée sur la carte (null pour l'effacer). */
+  showTarget?(p: LngLat | null): void;
+}
+
+/** Ce que le personnage doit faire maintenant : cap (degrés, 0 = nord) et allure (0 à 1). */
+export type Desire = { heading: number; push: number };
+
+const TAP_MS = 230;
+const TAP_SLOP = 12;
+const HOLD_RUN = 0.9;
+const PATH_RUN = 0.8;
+
+export class TouchControls {
+  yaw = 0;
+  tilt = 0;
+  zoom = 0;
+  recenter = false;
+  /** Deux doigts posés (ou clic droit) : l'utilisateur règle la vue lui-même. */
+  get looking(): boolean { return this.second !== null || this.lookId !== null; }
+
+  private keys = new Set<string>();
+  private first: { id: number; x: number; y: number; sx: number; sy: number; t: number; hold: boolean } | null = null;
+  private second: { id: number; x: number; y: number } | null = null;
+  private lookId: number | null = null;
+  private lookX = 0;
+  private lookY = 0;
+  /** Cap figé pendant un appui long. */
+  private holdHeading: number | null = null;
+  private holdPush = HOLD_RUN;
+  /** Itinéraire en cours après un toucher. */
+  private path: LngLat[] = [];
+  private stuck = 0;
+  private lastDist = Infinity;
+  private keyCombo = '';
+  private keyHeading = 0;
+  private running = false;
+  private run = document.createElement('button');
+  private finger = document.createElement('div');
+
+  constructor(surface: HTMLElement, hud: HTMLElement, private readonly world: TouchWorld) {
+    this.finger.className = 'touch-finger';
+    hud.append(this.finger);
+    this.run.className = 'view-reset';
+    this.run.style.top = 'calc(156px + env(safe-area-inset-top))';
+    this.run.style.fontSize = '12px';
+    this.run.setAttribute('aria-label', 'Course automatique');
+    this.run.onclick = () => { this.setRunning(!this.running); this.run.blur(); };
+    hud.append(this.run);
+    this.setRunning(false);
+
+    surface.addEventListener('pointerdown', (e) => {
+      if (e.target instanceof Element && e.target.closest('a,button,.profile,.maplibregl-ctrl')) return;
+      if (e.button === 2) {
+        this.lookId = e.pointerId; this.lookX = e.clientX; this.lookY = e.clientY;
+        surface.setPointerCapture(e.pointerId);
+        return;
+      }
+      if (e.button !== 0 && e.pointerType === 'mouse') return;
+      if (!this.first) {
+        this.first = { id: e.pointerId, x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, t: performance.now(), hold: false };
+      } else if (!this.second) {
+        // Deuxième doigt : on passe aux gestes de caméra et on lâche la marche.
+        this.second = { id: e.pointerId, x: e.clientX, y: e.clientY };
+        this.first.hold = true;
+        this.stopHold();
+      } else return;
+      surface.setPointerCapture(e.pointerId);
+    });
+    surface.addEventListener('contextmenu', (e) => e.preventDefault());
+    surface.addEventListener('pointermove', (e) => {
+      if (e.pointerId === this.lookId) {
+        this.yaw += (e.clientX - this.lookX) * 0.32;
+        this.tilt += (e.clientY - this.lookY) * 0.17;
+        this.lookX = e.clientX; this.lookY = e.clientY;
+        return;
+      }
+      const a = this.first, b = this.second;
+      if (a && b && (e.pointerId === a.id || e.pointerId === b.id)) {
+        const before = Math.max(24, Math.hypot(a.x - b.x, a.y - b.y));
+        const angle0 = Math.atan2(b.y - a.y, b.x - a.x);
+        const p = e.pointerId === a.id ? a : b;
+        p.x = e.clientX; p.y = e.clientY;
+        this.zoom += Math.log2(Math.max(24, Math.hypot(a.x - b.x, a.y - b.y)) / before);
+        const turn = Math.atan2(b.y - a.y, b.x - a.x) - angle0;
+        this.yaw -= ((((turn * 180) / Math.PI) + 540) % 360) - 180;
+        return;
+      }
+      if (!a || e.pointerId !== a.id) return;
+      a.x = e.clientX; a.y = e.clientY;
+      if (!a.hold && Math.hypot(a.x - a.sx, a.y - a.sy) > TAP_SLOP) this.startHold();
+      if (a.hold) this.aimHold();
+    });
+    const end = (e: PointerEvent) => {
+      if (e.pointerId === this.lookId) { this.lookId = null; return; }
+      const a = this.first;
+      if (this.second && e.pointerId === this.second.id) { this.second = null; return; }
+      if (!a || e.pointerId !== a.id) return;
+      const tap = !a.hold && e.type === 'pointerup' && performance.now() - a.t < TAP_MS * 2;
+      this.first = this.second ? { ...a, id: this.second.id, x: this.second.x, y: this.second.y, hold: true } : null;
+      this.second = null;
+      this.stopHold();
+      if (tap) this.goTo(e.clientX, e.clientY);
+    };
+    for (const name of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) surface.addEventListener(name, end);
+
+    window.addEventListener('keydown', (e) => {
+      if (e.ctrlKey || e.metaKey || e.altKey || (e.target instanceof HTMLElement &&
+        (e.target.matches('input,textarea,select') || e.target.isContentEditable))) return;
+      if (/^(arrow(up|down|left|right)|[wazqsd]|escape)$/i.test(e.key)) { this.setRunning(false); this.clearPath(); }
+      this.keys.add(e.key.toLowerCase());
+      if (e.key.toLowerCase() === 'r') this.recenter = true;
+    });
+    window.addEventListener('keyup', (e) => this.keys.delete(e.key.toLowerCase()));
+    window.addEventListener('blur', () => this.reset());
+    document.addEventListener('visibilitychange', () => this.reset());
+  }
+
+  /** Un appui qui dure devient un appui long, même sans bouger. */
+  tick(): void {
+    const a = this.first;
+    if (a && !a.hold && !this.second && performance.now() - a.t > TAP_MS) this.startHold();
+  }
+
+  private setRunning(on: boolean): void {
+    this.running = on;
+    this.run.textContent = on ? 'Stop' : 'Auto';
+    this.run.setAttribute('aria-pressed', String(on));
+    this.run.style.background = on ? '#955129' : '';
+    if (on) this.clearPath();
+  }
+
+  private startHold(): void {
+    if (!this.first) return;
+    this.first.hold = true;
+    this.setRunning(false);
+    this.clearPath();
+    this.aimHold();
+  }
+
+  /** Cap vers le point de la carte sous le doigt, calculé seulement quand le doigt bouge. */
+  private aimHold(): void {
+    const a = this.first;
+    if (!a || this.second) return;
+    this.finger.style.transform = `translate(${a.x}px,${a.y}px) translate(-50%,-50%)`;
+    this.finger.classList.add('show');
+    const here = this.world.player();
+    const p = this.world.pick(a.x, a.y);
+    if (p && distanceMeters(here, p) > 1.2) {
+      this.holdHeading = bearingDeg(here, p);
+      // Doigt tout près du personnage : marche ; plus loin : course.
+      this.holdPush = distanceMeters(here, p) < 6 ? 0.45 : HOLD_RUN;
+    } else if (!p) {
+      // Sans carte (labo) : direction depuis le bas-centre de l'écran.
+      const dx = a.x - innerWidth / 2, dy = a.y - innerHeight * 0.62;
+      if (Math.hypot(dx, dy) > 20) this.holdHeading = (this.world.bearing() + (Math.atan2(dx, -dy) * 180) / Math.PI + 360) % 360;
+      this.holdPush = HOLD_RUN;
+    }
+  }
+
+  private stopHold(): void {
+    this.holdHeading = null;
+    this.finger.classList.remove('show');
+  }
+
+  private goTo(x: number, y: number): void {
+    const target = this.world.pick(x, y);
+    if (!target) return;
+    this.setRunning(false);
+    const here = this.world.player();
+    this.path = this.world.route?.(here, target) ?? [target];
+    if (!this.path.length) this.path = [target];
+    this.stuck = 0;
+    this.lastDist = Infinity;
+    this.world.showTarget?.(this.path[this.path.length - 1]);
+  }
+
+  private clearPath(): void {
+    if (!this.path.length) return;
+    this.path = [];
+    this.world.showTarget?.(null);
+  }
+
+  /** Cap et allure voulus pour cette image, ou null pour s'arrêter. */
+  desire(position: LngLat, heading: number, cameraBearing: number, dt: number): Desire | null {
+    const k = this.keys;
+    let x = 0, y = 0;
+    if (k.has('z') || k.has('w') || k.has('arrowup')) y++;
+    if (k.has('s') || k.has('arrowdown')) y--;
+    if (k.has('q') || k.has('a') || k.has('arrowleft')) x--;
+    if (k.has('d') || k.has('arrowright')) x++;
+    if (x || y) {
+      // Cap figé tant que les mêmes touches restent appuyées : la caméra qui pivote ne le fait pas tourner en rond.
+      const combo = x + ',' + y;
+      if (combo !== this.keyCombo) {
+        this.keyCombo = combo;
+        this.keyHeading = (cameraBearing + (Math.atan2(x, y) * 180) / Math.PI + 360) % 360;
+      }
+      return { heading: this.keyHeading, push: k.has('shift') ? 0.46 : 1 };
+    }
+    this.keyCombo = '';
+    if (this.holdHeading !== null) return { heading: this.holdHeading, push: this.holdPush };
+    if (this.running) return { heading, push: 0.8 };
+    while (this.path.length) {
+      const next = this.path[0];
+      const d = distanceMeters(position, next);
+      const lastPoint = this.path.length === 1;
+      if (d < (lastPoint ? 0.6 : 2)) { this.path.shift(); this.lastDist = Infinity; this.stuck = 0; continue; }
+      // Bloqué contre un obstacle : on abandonne au lieu de piétiner.
+      if (d > this.lastDist - 0.02) this.stuck += dt; else this.stuck = 0;
+      this.lastDist = d;
+      if (this.stuck > 1.2) break;
+      // Ralentir en arrivant.
+      const push = lastPoint ? Math.min(PATH_RUN, 0.2 + d / 8) : PATH_RUN;
+      return { heading: bearingDeg(position, next), push };
+    }
+    this.clearPath();
+    return null;
+  }
+
+  reset(): void {
+    this.keys.clear();
+    this.first = this.second = null;
+    this.lookId = null;
+    this.stopHold();
+    this.clearPath();
+    if (this.running) this.setRunning(false);
+    this.yaw = this.tilt = this.zoom = 0;
+    this.recenter = false;
+  }
+}

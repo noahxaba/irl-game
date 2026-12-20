@@ -35,9 +35,6 @@ html,body{background:#101211}
 #hud .irl-menu .irl-glyph{width:25px;height:25px}
 #hud .irl-missions .irl-glyph{width:31px;height:31px}
 #hud .portrait{border:3px solid #121311;outline:2px solid white;background:#ffd05c}
-#hud .touch-ring{border:3px solid #121311aa;background:#eee7;box-shadow:0 0 0 2px #fffa}
-#hud .touch-knob{background:#121311bb;border:2px solid #fff}
-#hud .touch-knob.show{background:#ffca44;border-color:#111}
 #hud .irl-sheet,#hud .dq-overlay{top:var(--below);padding:10px 12px max(10px,env(safe-area-inset-bottom));background:#0b0c0ac9;backdrop-filter:blur(4px)}
 #hud .irl-panel,#hud .dq-card{max-height:100%;border-radius:15px;background:#141615;color:var(--paper);border:2px solid #090a09;box-shadow:0 0 0 2px #f6f5eb,0 12px 30px #0008;padding:16px}
 #hud :is(.irl-heading-title,.dq-head h2){font:400 42px/1.1 var(--display);letter-spacing:.025em;transform:skew(-6deg)}
