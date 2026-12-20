@@ -165,6 +165,12 @@ vec3 awningColor(float i) {
 `;
 
 const FRAG_BODY = /* glsl */ `
+// Percée progressive uniquement du côté caméra, jusqu'au pied du joueur.
+if (uHoleR > 0.0 && dot(vPos.xz - uPlayer, uForward) < 0.05) {
+  vec2 delta = (gl_FragCoord.xy - uHolePx) / uHoleR;
+  float fade = 1.0 - smoothstep(0.78, 1.12, length(delta * vec2(1.0,0.82)));
+  if (fade > bayer4(gl_FragCoord.xy)) discard;
+}
 if (vA.w < 0.5) {
   float u = vA.x, t = vA.y, len = vA.z;
   float top = vB.x, base = vB.y, fh = vB.z, bay = vB.w;

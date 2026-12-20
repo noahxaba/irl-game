@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { distanceMeters, type LngLat } from '../core/geo';
 import { outlineMaterial, toonRamp } from '../characters/rig';
-import { buildingGeometry, buildingMaterial, type Footprint } from './buildings';
+import { buildingView, buildingGeometry, buildingMaterial, type Footprint } from './buildings';
 
 /**
  * Mobilier urbain en 3D autour du joueur : arbres (parcs, grandes avenues) et lampadaires.
@@ -107,7 +107,27 @@ class Kind {
       }
     }
   }
+  private matrices: THREE.Matrix4[] = [];
+  private hidden = new Set<number>();
+  // Garder les matrices initiales pour restituer la végétation après la rotation.
+  clearView(px:number,pz:number,fx:number,fz:number,reach:number):void {
+    for(let i=0;i<this.count;i++){
+      const m=this.matrices[i];
+      const dx=m.elements[12]-px, dz=m.elements[14]-pz;
+      const back=-(dx*fx+dz*fz);
+      const hide=reach>0 && back>-.6 && back<reach && Math.abs(dx*fz-dz*fx)<3.2;
+      if(hide===this.hidden.has(i)) continue;
+      if(hide) this.hidden.add(i); else this.hidden.delete(i);
+      for(const {mesh} of this.meshes){
+        if(hide) mesh.instanceMatrix.array[i*16+13]=-1000;
+        else mesh.setMatrixAt(i,m);
+        mesh.instanceMatrix.needsUpdate=true;
+      }
+    }
+  }
   set(items: Array<{ m: THREE.Matrix4; c?: THREE.Color }>): void {
+    this.matrices=items.map(item=>item.m);
+    this.hidden.clear();
     this.count = Math.min(items.length, this.max);
     for (const { mesh, tint } of this.meshes) {
       for (let i = 0; i < this.count; i++) {
@@ -258,6 +278,7 @@ export class CityDecorLayer implements CustomLayerInterface {
   private readonly buildingMesh = new THREE.Mesh(new THREE.BufferGeometry(), buildingMaterial());
   private origin: LngLat | null = null;
   private center: LngLat;
+  private bearing = 0;
   private dirty = true;
   private lastBuild = 0;
   lastBuildings: Array<{ x: number; z: number; seed: number }> = [];
@@ -276,7 +297,7 @@ export class CityDecorLayer implements CustomLayerInterface {
   /** Appelé à chaque image avec la position du joueur et l'orientation de la caméra. */
   follow(p: LngLat, cameraBearing = 0): void {
     this.center = p;
-    void cameraBearing;
+    this.bearing = cameraBearing;
     if (!this.origin || distanceMeters(p, this.origin) > REBUILD_DISTANCE) this.dirty = true;
   }
 
@@ -523,6 +544,19 @@ export class CityDecorLayer implements CustomLayerInterface {
     const m = new THREE.Matrix4().fromArray(options.defaultProjectionData.mainMatrix as unknown as number[]);
     this.camera.projectionMatrix = m.multiply(world);
 
+    const pos = maplibregl.MercatorCoordinate.fromLngLat([this.center.lng,this.center.lat],0);
+    const px=(pos.x-merc.x)/s, pz=(pos.y-merc.y)/s;
+    const angle=this.bearing*Math.PI/180;
+    const fx=Math.sin(angle), fz=-Math.cos(angle);
+    const pitch=this.map.getPitch();
+    const screen=new THREE.Vector3(px,1.65,pz).applyMatrix4(this.camera.projectionMatrix);
+    const w=_gl.drawingBufferWidth, h=_gl.drawingBufferHeight;
+    buildingView.uPlayer.value.set(px,pz);
+    buildingView.uForward.value.set(fx,fz);
+    buildingView.uHolePx.value.set((screen.x+1)*w*.5,(screen.y+1)*h*.5);
+    buildingView.uHoleR.value=Math.min(w*.53,h*.36)*Math.min(1,Math.max(0,(pitch-23)/20));
+    const reach=pitch<30 ? 0 : Math.min(34, 9*Math.tan(pitch*Math.PI/180));
+    for (const k of [this.trees,this.pines,this.poplars]) k.clearView(px,pz,fx,fz,reach);
     this.walkers.update(now);
     this.renderer.resetState();
     this.renderer.render(this.scene, this.camera);
