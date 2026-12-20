@@ -2,7 +2,7 @@ import type {Map as CityMap} from 'maplibre-gl';
 import {bearingDeg,distanceMeters,type LngLat} from '../core/geo';
 import type {RoadNetwork} from './roads';
 import {plan} from './quarter';
-import {shops,items,skins,range,key,restore,fresh,transact,payout,type Action,type Save,type District,type Look,type Site} from './economy';
+import {shops,items,skins,range,key,restore,fresh,transact,payout,type Action,type Save,type District,type Look} from './economy';
 import './district.css';
 
 const money=(n:number)=>n.toLocaleString('fr-FR')+' €';
@@ -71,7 +71,7 @@ export class DistrictUI{
     this.area=area;
     this.pins.forEach(pin=>pin.remove());
     this.pins=area.sites.map((s,i)=>{
-      const pin=button('',()=>this.show(i),'dq-pin');
+      const pin=button('',()=>{if(distanceMeters(this.pos,s)<=range)this.show(i);else this.target=i;},'dq-pin');
       pin.setAttribute('aria-label',s.label);
       pin.style.setProperty('--tone',shops[s.shop].color);
       pin.append(symbol(shops[s.shop].path));
@@ -157,7 +157,7 @@ export class DistrictUI{
         row('Annuler le contrat','×',()=>act({type:'cancel'}));
       }else note('Passe au Relais pour gagner 150 € par livraison.');
       if(this.target>=0)row('Arrêter le guidage','×',()=>guide(-1));
-      if(!this.area.sites.length)note('Recherche des rues du quartier…');
+      if(!this.area.sites.length)row('Recherche des rues du quartier…','Actualiser',close);
       this.area.sites.forEach((t,i)=>{
         const d=distanceMeters(this.pos,t);
         const b=row(t.label+' · '+shops[t.shop].kind,d<=range?'Entrer':Math.ceil(d)+' m  ›',()=>d<=range?this.show(i):guide(i));
