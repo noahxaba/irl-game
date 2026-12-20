@@ -228,6 +228,7 @@ export class SkeletonDriver {
       const upperDir = down.applyQuaternion(charQ).normalize();
       this.aim(upper, lower, upperDir);
       const fwdPerp = fwd.clone().sub(upperDir.clone().multiplyScalar(fwd.dot(upperDir))).normalize();
+      if (arm.twist) fwdPerp.applyAxisAngle(upperDir, arm.twist * side);
       const foreDir = upperDir.clone().multiplyScalar(Math.cos(arm.elbow)).add(fwdPerp.multiplyScalar(Math.sin(arm.elbow)));
       this.aim(lower, end, foreDir);
     });

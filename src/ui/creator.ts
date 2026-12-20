@@ -1,5 +1,5 @@
 import {
-  BEARDS, BOTTOMS, CLOTH_COLORS, EXPRESSIONS, EYE_COLORS, HAIR_COLORS, HAIR_STYLES, OUTFITS, SKIN_TONES, randomAppearance,
+  BEARDS, BOTTOMS, SHOE_STYLES, CLOTH_COLORS, EXPRESSIONS, EYE_COLORS, HAIR_COLORS, HAIR_STYLES, OUTFITS, SKIN_TONES, randomAppearance,
   type Appearance,
 } from '../characters/appearance';
 import { Studio, type Framing } from './studio';
@@ -82,7 +82,7 @@ export function openCreator(
       }
       return wrap;
     };
-    const slider = (key: 'build' | 'traits' | 'shoulders' | 'hips' | 'height' | 'face' | 'jaw' | 'nose' | 'smile', min: number, max: number, step: number) => {
+    const slider = (key: 'build' | 'traits' | 'shoulders' | 'hips' | 'height' | 'hero' | 'face' | 'jaw' | 'nose' | 'smile', min: number, max: number, step: number) => {
       const s = el('input', 'slider') as HTMLInputElement;
       s.type = 'range';
       s.min = String(min);
@@ -115,6 +115,7 @@ export function openCreator(
       ],
       Corps: () => [
         row('Taille', slider('height', 1.55, 1.98, 0.01)),
+        row('Proportions (naturelles ↔ héroïques)', slider('hero', 0, 1, 0.01)),
         row('Traits (féminins ↔ masculins)', slider('traits', 0, 1, 0.01)),
         row('Corpulence', slider('build', 0, 1, 0.01)),
         row('Épaules', slider('shoulders', -1, 1, 0.01)),
@@ -129,11 +130,16 @@ export function openCreator(
         row('Sourire', slider('smile', 0, 1, 0.01)),
       ],
       Tenue: () => [
-        row('Haut', chips(OUTFITS, () => (a.outfit === 'chemise' ? 'tshirt' : a.outfit), (v) => set('outfit', v))),
+        row('Haut', chips(OUTFITS, () => (a.outfit === 'chemise' ? 'tshirt' : a.outfit), (v) => {
+          set('outfit', v);
+          show('Tenue');
+        })),
         row('Bas', chips(BOTTOMS, () => a.bottom, (v) => set('bottom', v))),
         row('Couleur du haut', swatches(CLOTH_COLORS, 'topColor')),
+        ...(a.outfit === 'veste' ? [row('Couleur de la veste', swatches(CLOTH_COLORS, 'jacketColor'))] : []),
         row('Pantalon', swatches(CLOTH_COLORS, 'pantsColor')),
-        row('Chaussures', swatches(CLOTH_COLORS, 'shoesColor')),
+        row('Chaussures', chips(SHOE_STYLES, () => a.shoeStyle, (v) => set('shoeStyle', v))),
+        row('Couleur des chaussures', swatches(CLOTH_COLORS, 'shoesColor')),
       ],
     };
 
