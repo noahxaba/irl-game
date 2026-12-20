@@ -1,3 +1,4 @@
+import { installSurfaces } from './map/surfaces';
 import * as maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 // Le worker de MapLibre est un fichier séparé : on le fait empaqueter par Vite.
@@ -32,7 +33,6 @@ const savedStart = Player.lastPosition();
 const start = savedStart ?? DEFAULT_START;
 
 const hud = new Hud(document.getElementById('hud')!);
-// Règle d'or : joystick toujours actif. Il est invisible : on touche n'importe où sur la carte.
 const joystick = new Joystick(document.getElementById('map')!, hud.root);
 const player = new Player(start, joystick);
 
@@ -40,13 +40,12 @@ const map = new maplibregl.Map({
   container: 'map',
   style: sunsetCityStyle,
   center: [start.lng, start.lat],
-  zoom: 19.4,
+  zoom: 20.3,
   pitch: 60,
   maxPitch: 78,
   minZoom: 16.5,
   maxZoom: 22,
-  // Règle d'or : la caméra suit toujours le joueur. Seul le zoom est libre (voir camera.ts).
-  dragPan: false,
+    dragPan: false,
   dragRotate: false,
   keyboard: false,
   doubleClickZoom: false,
@@ -55,11 +54,10 @@ const map = new maplibregl.Map({
   // Anticrénelage matériel : arêtes des immeubles et poteaux nets, sans scintillement.
   canvasContextAttributes: { antialias: true },
 });
-const camera = new FollowCamera(map);
+const camera = new FollowCamera(map, joystick, hud.root);
 
 const avatar = new AvatarLayer(player.position);
 const decor = new CityDecorLayer(player.position);
-// Le personnage suit les rues : il ne peut pas traverser les immeubles ni partir à travers champs.
 const roads = new RoadNetwork(map, player.position);
 player.nav = roads;
 // Accès de débogage depuis la console du navigateur.
@@ -80,7 +78,7 @@ applyAppearance(appearance);
 async function editCharacter(firstTime: boolean): Promise<void> {
   paused = true;
   previewSpin = true;
-  camera.focusZoom = 20.5;
+  camera.focusZoom = 20.9;
   hud.bottomBar.style.visibility = 'hidden';
   const before = appearance;
   appearance = await openCreator(hud.root, appearance, applyAppearance, firstTime);
@@ -94,11 +92,7 @@ async function editCharacter(firstTime: boolean): Promise<void> {
 let objectiveMarker: maplibregl.Marker | null = null;
 let objectiveTarget: LngLat | null = null;
 let paused = true;
-/**
- * Repère du joystick : la direction de la caméra au moment où on commence à pousser.
- * Ainsi, pousser à droite fait partir le personnage à droite, puis la caméra
- * pivote derrière lui sans le faire tourner en rond.
- */
+
 
 const story = new StoryEngine(async (e) => {
   switch (e.type) {
@@ -155,7 +149,7 @@ hud.actionBtn.addEventListener('click', async () => {
   await hud.screen('Missions', lines, ['Fermer']);
 });
 hud.menuBtn.addEventListener('click', async () => {
-  const c = await hud.screen('Menu', [`Prototype v0.6 · build ${BUILD_ID}`], ['Reprendre', 'Mon personnage', 'Me téléporter à ma position (GPS)', 'Recommencer l’histoire']);
+  const c = await hud.screen('Menu', [`Renaissance v0.7 · build ${BUILD_ID}`], ['Reprendre', 'Mon personnage', 'Me téléporter à ma position (GPS)', 'Recommencer l’histoire']);
   if (c === 1) await editCharacter(false);
   if (c === 2) await teleportToGps();
   if (c === 3) {
@@ -208,7 +202,13 @@ function tick(now: number): void {
   const dt = Math.min(0.1, (now - last) / 1000);
   last = now;
   // Joystick relatif à l'écran tel qu'il est maintenant : le doigt indique toujours la direction vue à l'écran.
-  if (!paused) player.update(dt, camera.bearing);
+  if (!paused && !hud.root.querySelector('.overlay')) {
+    camera.orient(dt, player);
+    player.update(dt, camera.bearing);
+  } else {
+    joystick.reset();
+    player.stop();
+  }
   if (previewSpin) player.heading = (player.heading + dt * 40) % 360;
   const moving = player.speed > 0.3;
   avatar.setPose(player.position, player.heading, player.speed, dt, player.turnRate);
@@ -232,6 +232,7 @@ function tick(now: number): void {
 
 // --- Démarrage -----------------------------------------------------------
 map.on('load', async () => {
+  try { installSurfaces(map); } catch (e) { console.warn('Textures indisponibles', e); }
   map.addLayer(decor);
   map.addLayer(avatar);
   void loadHeroModel();
@@ -240,7 +241,7 @@ map.on('load', async () => {
   const choice = await hud.screen(
     'IRL',
     [
-      'Ta vraie ville devient le terrain de jeu. Choisis ton point de départ, puis déplace-toi librement au joystick.',
+      'Pouce gauche pour marcher ou courir, pouce droit pour regarder autour de toi. Sur PC, utilise ZQSD et glisse à droite. R recentre la caméra.',
     ],
     actions,
   );
