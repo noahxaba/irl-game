@@ -1,5 +1,5 @@
-import {distanceMeters,type LngLat} from '../core/geo';
 import type {Outfit} from '../characters/appearance';
+import {distanceMeters,type LngLat} from '../core/geo';
 
 export const shops=[
   {name:'Le Panier',kind:'Épicerie',color:'#87edbd',path:'M3 9h18l-3 11H6L3 9ZM7 9l4-6m6 6-4-6M9 13v3m6-3v3'},
@@ -16,16 +16,19 @@ export const items=[
 ];
 export type Site=LngLat & {shop:number;label:string};
 export type District={home:LngLat;sites:Site[]};
-export type Save={owned:number[];original:Look|null;cash:number;bank:number;bag:number[];jobs:number;log:string[];
+export type Save={meters:number;visited:number;claimed:number;owned:number[];original:Look|null;cash:number;bank:number;bag:number[];jobs:number;log:string[];
   areas:District[];job:Site|null;boost:number};
 export const key='irl.economy.v1';
 export const range=10;
 export function fresh():Save{
-  return {owned:[],original:null,cash:500,bank:0,bag:items.map(()=>0),jobs:0,log:[],areas:[],job:null,boost:0};
+  return {meters:0,visited:0,claimed:0,owned:[],original:null,cash:500,bank:0,bag:items.map(()=>0),jobs:0,log:[],areas:[],job:null,boost:0};
 }
 export function restore(raw:string|null):Save{
   if(!raw)return fresh();
   const s:Save=JSON.parse(raw);
+  for(const field of ['meters','visited','claimed'] as const){
+    if(!Number.isSafeInteger(s[field])||s[field]<0)s[field]=0;
+  }
   const point=(p:LngLat)=>p && Number.isFinite(p.lat)&&Number.isFinite(p.lng);
   const site=(p:Site)=>point(p)&&Number.isInteger(p.shop)&&!!shops[p.shop]&&typeof p.label==='string';
   if(!Array.isArray(s.owned)||!s.owned.every(i=>Number.isInteger(i)&&skins[i])||!Array.isArray(s.bag)||s.bag.length!==items.length||
@@ -48,7 +51,7 @@ export function transact(s:Save,a:Action,area:District,index:number,p:LngLat):st
       if(!look||s.owned.includes(a.id))throw Error('Tenue indisponible');
       if(s.cash<look.price)throw Error('Espèces insuffisantes');
       s.cash-=look.price;s.owned.push(a.id);
-      message=look.name+' · −'+look.price+' €';break;
+      message=look.name+' · −$'+look.price;break;
     }
     case 'buy':{
       const item=items[a.id];
@@ -56,18 +59,18 @@ export function transact(s:Save,a:Action,area:District,index:number,p:LngLat):st
       if(a.id===2&&s.bag[2])throw Error('Sac déjà équipé');
       if(s.cash<item.price)throw Error('Espèces insuffisantes');
       s.cash-=item.price;s.bag[a.id]++;
-      message=item.name+' · −'+item.price+' €';break;
+      message=item.name+' · −$'+item.price;break;
     }
     case 'use':{
       if(!s.bag[a.id]||a.id===2||s.boost)throw Error('Bonus indisponible');
       s.bag[a.id]--;s.boost=items[a.id].bonus;
-      message='Prochaine livraison · +'+s.boost+' €';break;
+      message='Prochaine livraison · +$'+s.boost;break;
     }
     case 'bank':{
       const n=a.deposit;
       if(site.shop!==3||!Number.isSafeInteger(n)||!n||n>s.cash||-n>s.bank)throw Error('Solde insuffisant');
       s.cash-=n;s.bank+=n;
-      message=(n>0?'Dépôt':'Retrait')+' · '+Math.abs(n)+' €';break;
+      message=(n>0?'Dépôt':'Retrait')+' · $'+Math.abs(n);break;
     }
     case 'take':{
       if(site.shop!==1||s.job)throw Error('Contrat indisponible');
@@ -83,7 +86,7 @@ export function transact(s:Save,a:Action,area:District,index:number,p:LngLat):st
       if(!s.job||distanceMeters(s.job,site)>1||distanceMeters(p,s.job)>range)throw Error('Livraison impossible');
       const pay=payout(s);
       s.cash+=pay;s.jobs++;s.job=null;s.boost=0;
-      message='Livraison · +'+pay+' €';break;
+      message='Livraison · +$'+pay;break;
     }
   }
   s.log=[message,...s.log].slice(0,12);

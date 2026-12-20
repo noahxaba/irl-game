@@ -1,3 +1,5 @@
+import {stamp,shopMarks} from './ink';
+import {Radar} from './radar';
 import type {Map as CityMap} from 'maplibre-gl';
 import {bearingDeg,distanceMeters,type LngLat} from '../core/geo';
 import type {RoadNetwork} from './roads';
@@ -5,19 +7,13 @@ import {plan} from './quarter';
 import {shops,items,skins,range,key,restore,fresh,transact,payout,type Action,type Save,type District,type Look} from './economy';
 import './district.css';
 
-const money=(n:number)=>n.toLocaleString('fr-FR')+' €';
+const money=(n:number)=>'$'+n.toLocaleString('fr-FR');
 function el<T extends keyof HTMLElementTagNameMap>(tag:T,cls='',text=''){
   const e=document.createElement(tag);e.className=cls;e.textContent=text;return e;
 }
 function button(label:string,click:()=>void,cls='dq-row'){
   const b=el('button',cls,label);b.onclick=click;return b;
 }
-function symbol(path:string){
-  const icon=el('span','dq-icon');
-  icon.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="'+path+'"/></svg>';
-  return icon;
-}
-const tee='M8 3l-6 4 3 5 2-1v10h10V11l2 1 3-5-6-4a4 4 0 0 1-8 0Z';
 type Page='Quartier'|'Skins'|'Casier'|'Sac';
 export class DistrictUI{
   private data:Save=fresh();
@@ -28,10 +24,52 @@ export class DistrictUI{
   private target=-1;
   private near=-1;
   private last=-Infinity;
+  private walked=0;
+  private previous:LngLat|null=null;
+  get state():Readonly<Save>{return this.data;}
+  open(page:Page){this.show(page);}
+  guideJob(){
+    const job=this.data.job;
+    const i=job?this.area.sites.findIndex(t=>distanceMeters(t,job)<1):1;
+    const site=this.area.sites[i];
+    if(!site){this.show('Quartier');return;}
+    if(distanceMeters(this.pos,site)<=range)this.show(i);
+    else this.target=i;
+  }
+  challenges(){
+    const s=this.data;
+    return [
+      {title:'Premier contrat',task:'Terminer une livraison',goal:1,value:s.jobs,prize:75},
+      {title:'Tour du quartier',task:'Visiter les quatre commerces de départ',goal:4,value:[1,2,4,8].filter(n=>s.visited&n).length,prize:120},
+      {title:'En balade',task:'Parcourir 500 m à pied',goal:500,value:s.meters,prize:100},
+      {title:'Coursier confirmé',task:'Terminer cinq livraisons',goal:5,value:s.jobs,prize:250}
+    ];
+  }
+  claim(i:number){
+    const c=this.challenges()[i],s=this.data;
+    if(!c||s.claimed&(1<<i)||c.value<c.goal)return;
+    this.commit({...s,claimed:s.claimed|(1<<i),cash:s.cash+c.prize,
+      log:[c.title+' · +'+money(c.prize),...s.log].slice(0,12)});
+  }
+  private progress(p:LngLat,paused:boolean){
+    const step=this.previous?distanceMeters(this.previous,p):0;
+    this.previous=paused?null:{...p};
+    if(this.warning||paused)return;
+    if(step>0&&step<1.6)this.walked+=step;
+    const visited=this.area.sites.slice(0,4).reduce((mask,t,i)=>
+      distanceMeters(t,p)<=range?mask|(1<<i):mask,this.data.visited);
+    if(visited===this.data.visited && this.walked<10 && (this.walked<1||step>0))return;
+    const whole=Math.floor(this.walked);
+    try{
+      this.commit({...this.data,meters:this.data.meters+whole,visited});
+      this.walked-=whole;
+    }catch{this.warning='Sauvegarde interrompue. Recharge la partie.';}
+  }
   private panel=el('div','overlay dq-overlay');
   private layer=el('div','dq-layer');
   private wallet=button('',()=>this.show('Quartier'),'dq-wallet');
-  private outfit=button('',()=>this.show('Skins'),'dq-outfit');
+  private radar:Radar;
+  private amount=el('span');
   private prompt=button('',()=>this.show(this.near),'dq-enter');
   private guide=button('',()=>this.show('Quartier'),'dq-guide');
   private arrow=el('span','','↑');
@@ -43,11 +81,17 @@ export class DistrictUI{
       this.raw=localStorage.getItem(key);
       this.data=restore(this.raw);
     }catch{this.warning='Sauvegarde inaccessible. Achats suspendus.';}
-    this.outfit.append(symbol(tee));
-    this.outfit.setAttribute('aria-label','Boutique de skins');
+    this.wallet.setAttribute('aria-label','Argent et quartier');
+    this.wallet.append(stamp('cash'),this.amount);
+    this.radar=new Radar(map,hud,i=>{
+      const site=this.area.sites[i];
+      if(!site||hud.querySelector('.overlay,.creator'))return;
+      if(distanceMeters(this.pos,site)<=range)this.show(i);
+      else this.target=i;
+    });
     this.guide.append(this.arrow,this.direction);
     this.layer.hidden=true;
-    this.layer.append(this.wallet,this.outfit,this.prompt,this.guide);
+    this.layer.append(this.wallet,this.prompt,this.guide);
     hud.append(this.layer);
     this.panel.onclick=e=>{if(e.target===this.panel)this.panel.remove();};
     window.addEventListener('keydown',e=>{
@@ -74,7 +118,7 @@ export class DistrictUI{
       const pin=button('',()=>{if(distanceMeters(this.pos,s)<=range)this.show(i);else this.target=i;},'dq-pin');
       pin.setAttribute('aria-label',s.label);
       pin.style.setProperty('--tone',shops[s.shop].color);
-      pin.append(symbol(shops[s.shop].path));
+      pin.append(stamp(shopMarks[s.shop]));
       this.layer.prepend(pin);return pin;
     });
     this.target=this.data.job?area.sites.findIndex(t=>distanceMeters(t,this.data.job!)<1):-1;
@@ -82,6 +126,7 @@ export class DistrictUI{
   tick(p:LngLat,paused:boolean){
     const jump=distanceMeters(p,this.pos)>1200;
     this.pos=p;
+    this.progress(p,paused);
     if(jump){this.area={home:p,sites:[]};this.target=-1;this.pins.forEach(pin=>pin.remove());}
     if(paused){this.layer.hidden=true;return;}
     this.layer.hidden=false;
@@ -90,7 +135,9 @@ export class DistrictUI{
     if(now-this.last<40)return;
     this.last=now;
     if(!this.area.sites.length&&this.roads.ready&&!this.hud.querySelector('.overlay,.creator'))this.start();
-    this.wallet.textContent='Quartier  ·  '+money(this.data.cash);
+    const amount=money(this.data.cash);
+    if(this.amount.textContent!==amount)this.amount.textContent=amount;
+    this.radar.update(p,this.area.sites,this.target);
     this.near=-1;
     const used:{x:number;y:number}[]=[];
     const sites=this.area.sites;
@@ -101,8 +148,8 @@ export class DistrictUI{
       if(d<=range&&this.near<0)this.near=i;
       const {x,y}=this.map.project([site.lng,site.lat]);
       const h=y-36;
-      pin.hidden=d<4||d>300||x<23||x>innerWidth-23||h<125||h>innerHeight-100||
-        (x>innerWidth-85&&h<235)||used.some(q=>Math.hypot(x-q.x,h-q.y)<46);
+      pin.hidden=d<4||d>300||x<23||x>innerWidth-23||h<Math.max(220,innerHeight*.29)||h>innerHeight-100||
+        (x>innerWidth-85&&h<innerHeight*.48)||used.some(q=>Math.hypot(x-q.x,h-q.y)<46);
       if(!pin.hidden){
         used.push({x,y:h});
         pin.style.transform='translate('+Math.round(x-18)+'px,'+Math.round(h-18)+'px)';
@@ -155,13 +202,13 @@ export class DistrictUI{
         const index=this.area.sites.findIndex(t=>distanceMeters(t,s.job!)<1);
         row('Colis pour '+s.job.label,'+'+money(payout(s)),()=>guide(index),index<0);
         row('Annuler le contrat','×',()=>act({type:'cancel'}));
-      }else note('Passe au Relais pour gagner 150 € par livraison.');
+      }else note('Passe au Relais pour gagner $150 par livraison.');
       if(this.target>=0)row('Arrêter le guidage','×',()=>guide(-1));
       if(!this.area.sites.length)row('Recherche des rues du quartier…','Actualiser',close);
       this.area.sites.forEach((t,i)=>{
         const d=distanceMeters(this.pos,t);
         const b=row(t.label+' · '+shops[t.shop].kind,d<=range?'Entrer':Math.ceil(d)+' m  ›',()=>d<=range?this.show(i):guide(i));
-        const icon=symbol(shops[t.shop].path);icon.style.color=shops[t.shop].color;b.prepend(icon);
+        const icon=stamp(shopMarks[t.shop]);b.prepend(icon);
       });
       note('Choisis une adresse pour afficher sa direction. Accès à moins de 10 m.');
     }else if(page==='Sac'){
@@ -171,7 +218,7 @@ export class DistrictUI{
       s.bag.forEach((n,id)=>{if(n)row(items[id].name+' × '+n,id===2?'Équipé':s.boost?'Bonus actif':'Utiliser +'+money(items[id].bonus),
         ()=>act({type:'use',id}),id===2||!!s.boost);});
       if(s.log.length)card.append(el('h3','','Dernières opérations'));
-      s.log.slice(0,6).forEach(note);
+      s.log.slice(0,6).forEach(line=>note(line.replace(/(\d+) €/g,(_,n)=>'$'+n)));
     }else if(page==='Skins'||page==='Casier'){
       const equip=(look:Look,original=false)=>{
         try{
@@ -211,7 +258,7 @@ export class DistrictUI{
         for(const n of [50,200])row('Déposer',money(n),()=>act({type:'bank',deposit:n}),!here||s.cash<n);
         for(const n of [50,200])row('Retirer',money(n),()=>act({type:'bank',deposit:-n}),!here||s.bank<n);
       }else{
-        note('Utilise un encas dans le sac pour augmenter la prochaine prime. Le sac isotherme ajoute 25 € à chaque livraison.');
+        note('Utilise un encas dans le sac pour augmenter la prochaine prime. Le sac isotherme ajoute $25 à chaque livraison.');
         items.forEach((item,id)=>{
           if(item.shop===site.shop)row(item.name+'  ·  +'+money(item.bonus),id===2&&s.bag[id]?'Équipé':money(item.price),()=>act({type:'buy',id}),!here||s.cash<item.price||!!(id===2&&s.bag[id]));
         });
