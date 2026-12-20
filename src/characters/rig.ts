@@ -309,7 +309,7 @@ export class GltfCharacter implements CharacterRig {
     console.info('[IRL] Modèle : hauteur d’origine', h.toFixed(3), '→ échelle', s.toFixed(3));
 
     if (opts.illustrated) illustrate(model, s);
-    else realistic(model);
+    else realistic(model, s);
     this.shoes = model.getObjectByName('footL') ? addSneakers(model) : null;
 
     // Mouvements procéduraux (moteur de démarche) si le squelette est reconnu ; sinon animations du fichier.
@@ -499,7 +499,7 @@ function makeRecolorable(mesh: THREE.Mesh): void {
     uWaist: { value: 0.93 },
     uTank: { value: 0 },
   };
-  mat.onBeforeCompile = (shader) => {
+  addPatch(mat, 'tissu', (shader) => {
     Object.assign(shader.uniforms, uniforms);
     shader.vertexShader = shader.vertexShader
       .replace('void main() {', 'varying vec3 vBind;\nvoid main() {\n  vBind = position;')
@@ -514,10 +514,10 @@ function makeRecolorable(mesh: THREE.Mesh): void {
         float lum = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
         float shade = clamp(0.35 + lum * 1.6, 0.0, 1.15);
         // Débardeur : tissu uni (on estompe boutons et poches de la chemise d'origine).
-        if (uTank > 0.5 && vBind.y > uWaist + 0.02) shade = mix(shade, 1.0, 0.65);
+        shade = mix(shade, 1.0, (uTank > 0.5 && vBind.y > uWaist + 0.02) ? 0.65 : 0.45);
         diffuseColor.rgb = mix(uBottom, uTop, smoothstep(uWaist - 0.02, uWaist + 0.02, vBind.y)) * shade;`,
       );
-  };
+  });
   mat.color.set(0xffffff);
   mesh.userData.recolor = uniforms;
 }
@@ -541,32 +541,147 @@ function prepareSkin(mesh: THREE.Mesh): void {
   mat.polygonOffset = true;
   mat.polygonOffsetFactor = 2;
   mat.polygonOffsetUnits = 4;
-  mat.onBeforeCompile = (shader) => {
+  addPatch(mat, 'peau', (shader) => {
     shader.vertexShader = shader.vertexShader.replace('void main() {', 'varying vec3 vBind;\nvoid main() {\n  vBind = position;');
     shader.fragmentShader = shader.fragmentShader.replace('void main() {', 'varying vec3 vBind;\nvoid main() {\n  if (vBind.y < 0.11) discard;');
+  });
+}
+
+type Patch = (shader: THREE.WebGLProgramParametersWithUniforms) => void;
+/**
+ * Plusieurs retouches de shader sur un même matériau, appliquées dans l'ordre.
+ * La clé de cache distingue les combinaisons (sinon Three.js réutiliserait le mauvais programme).
+ */
+function addPatch(mat: THREE.Material, name: string, patch: Patch): void {
+  const list = ((mat.userData.patches as { name: string; patch: Patch }[] | undefined) ??= []);
+  list.push({ name, patch });
+  mat.onBeforeCompile = (shader) => list.forEach((p) => p.patch(shader));
+  mat.customProgramCacheKey = () => list.map((p) => p.name).join('+');
+  mat.needsUpdate = true;
+}
+
+/**
+ * Ombrage cartoon net : lumière qui enveloppe doucement les formes (pas de noirs bouchés),
+ * liseré lumineux chaud sur les contours qui détache la silhouette du décor.
+ */
+function stylize(mat: THREE.MeshStandardMaterial, rim: number): void {
+  addPatch(mat, `style${rim}`, (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <opaque_fragment>',
+      `{
+        vec3 nv = normalize(normal);
+        float facing = clamp(dot(nv, normalize(vViewPosition)), 0.0, 1.0);
+        float edge = pow(1.0 - facing, 4.0) * smoothstep(-0.2, 0.4, nv.y + 0.3);
+        // Ombres adoucies : on remonte les zones sombres vers la couleur propre de la matière.
+        outgoingLight = max(outgoingLight, diffuseColor.rgb * 0.32);
+        outgoingLight += vec3(1.0, 0.78, 0.7) * edge * ${rim.toFixed(2)};
+        // Couleurs un peu plus franches.
+        float l = dot(outgoingLight, vec3(0.299, 0.587, 0.114));
+        outgoingLight = mix(vec3(l), outgoingLight, 1.12);
+      }
+      #include <opaque_fragment>`,
+    );
+  });
+}
+
+/** Contour d'un vêtement : découpé comme lui (débardeur), sinon on verrait le contour des manches. */
+function tankOutline(ink: THREE.MeshBasicMaterial, u: { uTank: { value: number }; uWaist: { value: number } }): THREE.MeshBasicMaterial {
+  const m = ink.clone();
+  const base = ink.onBeforeCompile;
+  m.onBeforeCompile = (shader, r) => {
+    base.call(ink, shader, r);
+    Object.assign(shader.uniforms, { uTank: u.uTank, uWaist: u.uWaist });
+    shader.vertexShader = shader.vertexShader.replace('void main() {', 'varying vec3 vBind;\nvoid main() {\n  vBind = position;');
+    shader.fragmentShader = shader.fragmentShader.replace(
+      'void main() {',
+      `uniform float uTank;\nuniform float uWaist;\nvarying vec3 vBind;\nvoid main() {\n  if (uTank > 0.5 && vBind.y > uWaist + 0.05 && ${TANK_CUT}) discard;`,
+    );
   };
+  m.customProgramCacheKey = () => 'contour-tissu';
+  return m;
+}
+
+/** Version lissée d'une texture (grain photo retiré, couleurs et formes gardées). */
+function smoothTexture(tex: THREE.Texture, blurPx: number): THREE.Texture {
+  const img = tex.image as CanvasImageSource & { width: number; height: number };
+  if (!img?.width || typeof document === 'undefined') return tex;
+  const c = document.createElement('canvas');
+  c.width = img.width;
+  c.height = img.height;
+  const g = c.getContext('2d')!;
+  g.filter = `blur(${blurPx}px)`;
+  // On déborde un peu pour que le flou n'assombrisse pas les bords des îlots UV.
+  g.drawImage(img, 0, 0);
+  g.filter = 'none';
+  g.globalAlpha = 0.35;
+  g.drawImage(img, 0, 0);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = tex.colorSpace;
+  t.flipY = tex.flipY;
+  t.wrapS = tex.wrapS;
+  t.wrapT = tex.wrapT;
+  t.anisotropy = 8;
+  return t;
 }
 
 /** Rendu réaliste doux : matières PBR du modèle (textures, relief des vêtements), peau satinée. */
-function realistic(model: THREE.Object3D): void {
+function realistic(model: THREE.Object3D, scale: number): void {
+  // Fin contour encré : silhouette lisible de loin, même sur un décor chargé.
+  const ink = outlineMaterial(0.0055 / scale);
+  const shells: [THREE.SkinnedMesh, THREE.Object3D][] = [];
   model.traverse((o) => {
     const mesh = o as THREE.Mesh;
     if (!mesh.isMesh) return;
     mesh.frustumCulled = false;
     const mat = mesh.material as THREE.MeshStandardMaterial;
     mat.metalness = 0;
+    // Textures nettes même vues en biais (caméra inclinée du jeu).
+    for (const t of [mat.map, mat.normalMap]) if (t) t.anisotropy = 8;
     const name = mesh.name.toLowerCase();
     if (CLOTHES_PART_NAMES.some((c) => name.includes(c))) {
-      mat.roughness = 0.9;
-      if (mat.normalMap) mat.normalScale.set(1.2, 1.2);
+      mat.roughness = 0.92;
+      if (mat.normalMap) mat.normalScale.set(0.8, 0.8);
+      if (mat.map) mat.map = smoothTexture(mat.map, 3);
       makeRecolorable(mesh);
+      stylize(mat, 0.22);
     } else if (mesh.morphTargetDictionary && 'muscle' in mesh.morphTargetDictionary) {
-      mat.roughness = 0.55;
+      // Peau lisse : grain photo retiré, léger satiné.
+      mat.roughness = 0.5;
+      if (mat.map) mat.map = smoothTexture(mat.map, 4);
       prepareSkin(mesh);
+      stylize(mat, 0.3);
     } else {
-      mat.roughness = 0.8;
+      mat.roughness = 0.75;
+      if (mat.alphaTest === 0 && mat.transparent) {
+        // Cheveux, cils, sourcils : bords nets au lieu d'un fondu qui bave.
+        mat.alphaTest = 0.4;
+        mat.transparent = false;
+      }
+      stylize(mat, 0.2);
+    }
+    if ((mesh as THREE.SkinnedMesh).isSkinnedMesh && !/eye|lash|brow|high-poly/.test(name) && !HAIR_PART_NAMES.some((h) => name.replace(/^human/, '').startsWith(h))) {
+      const sk = mesh as THREE.SkinnedMesh;
+      const recolor = mesh.userData.recolor as { uTank: { value: number }; uWaist: { value: number } } | undefined;
+      const shell = new THREE.SkinnedMesh(sk.geometry, recolor ? tankOutline(ink, recolor) : ink);
+      shell.frustumCulled = false;
+      shell.userData.outline = true;
+      // Le contour suit aussi la forme « muscle ».
+      shell.morphTargetInfluences = sk.morphTargetInfluences;
+      shell.morphTargetDictionary = sk.morphTargetDictionary;
+      shells.push([shell, mesh]);
     }
   });
+  for (const [shell, mesh] of shells) {
+    // Le contour est un frère du maillage (même parent, même transformation) et partage son squelette.
+    const sk = mesh as THREE.SkinnedMesh;
+    sk.parent!.add(shell);
+    shell.position.copy(sk.position);
+    shell.quaternion.copy(sk.quaternion);
+    shell.scale.copy(sk.scale);
+    shell.updateMatrixWorld(true);
+    shell.bind(sk.skeleton, sk.bindMatrix);
+    shell.bindMode = sk.bindMode;
+  }
 }
 
 /**
@@ -574,8 +689,10 @@ function realistic(model: THREE.Object3D): void {
  * accrochées aux os des pieds pour suivre le déroulé du pas.
  */
 function addSneakers(model: THREE.Object3D): THREE.MeshStandardMaterial {
-  const upper = new THREE.MeshStandardMaterial({ color: '#ff8a3d', roughness: 0.7 });
-  const sole = new THREE.MeshStandardMaterial({ color: '#f4efe8', roughness: 0.85 });
+  const upper = new THREE.MeshStandardMaterial({ color: '#ff8a3d', roughness: 0.6 });
+  const sole = new THREE.MeshStandardMaterial({ color: '#f4efe8', roughness: 0.8 });
+  stylize(upper, 0.4);
+  stylize(sole, 0.3);
   // Empreinte du pied (vue du dessus) : talon rond, avant-pied plus large, pointe arrondie.
   const outline = (w: number, l: number) => {
     const sh = new THREE.Shape();
