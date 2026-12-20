@@ -106,7 +106,7 @@ export class Radar{
     const elapsed=performance.now()-this.built;
     if(this.overview&&distanceMeters(this.overview,p)>105)this.overview=null;
     if(!this.overview&&(!this.origin||distanceMeters(this.origin,p)>100||(this.dirty&&elapsed>3500)))this.bake(p);
-    const z=Math.max(w/575,Math.min(w/360,h/196)),dx=(p.lng-this.origin!.lng)*this.ratio,dy=(this.origin!.lat-p.lat)*111320;
+    const z=Math.min(w/295,h/168),dx=(p.lng-this.origin!.lng)*this.ratio,dy=(this.origin!.lat-p.lat)*111320;
     const dpr=Math.min(devicePixelRatio,2);
     const signature=[w,h,Math.round(dx*4),Math.round(dy*4),target,sites.length,dpr].join('/');
     this.arrow.style.transform='translate(-50%,-50%) rotate('+this.map.getBearing()+'deg)';
@@ -125,7 +125,7 @@ export class Radar{
       ctx.beginPath();ctx.moveTo(w/2,h/2);ctx.lineTo(x,y);ctx.strokeStyle='#b54269';ctx.lineWidth=3;ctx.setLineDash([6,4]);ctx.stroke();
     }
     while(this.pins.length>sites.length)this.pins.pop()?.remove();
-    const used=[{x:w/2,y:h/2},{x:13,y:14}];
+    const used=[{x:w/2,y:h/2},{x:9,y:9}];
     const indexes=sites.map((_,i)=>i).sort((a,b)=>a===target?-1:b===target?1:a-b);
     for(const i of indexes){
       const site=sites[i],v=point(site);
@@ -141,15 +141,15 @@ export class Radar{
       if(pin.dataset.kind!==String(site.shop)){pin.dataset.kind=String(site.shop);pin.replaceChildren(stamp(shopMarks[site.shop]));}
       pin.classList.toggle('selected',i===target);
       let x=0,y=0;
-      for(let j=0;j<65;j++){
-        const r=j?9+Math.ceil(j/12)*10:0;
-        x=clamp(v.x+r*Math.cos(j*2.4),16,w-16);y=clamp(v.y+r*Math.sin(j*2.4),16,h-16);
-        if(used.every(q=>Math.hypot(x-q.x,y-q.y)>28))break;
+      for(let j=0;j<100;j++){
+        const r=j?8+Math.ceil(j/12)*8:0;
+        x=clamp(v.x+r*Math.cos(j*2.4),13,w-13);y=clamp(v.y+r*Math.sin(j*2.4),13,h-13);
+        if(used.every(q=>Math.hypot(x-q.x,y-q.y)>23))break;
       }
       if(Math.hypot(v.x-x,v.y-y)>9){
         ctx.beginPath();ctx.moveTo(v.x,v.y);ctx.lineTo(x,y);ctx.setLineDash([]);ctx.lineWidth=1;ctx.strokeStyle='#121413';ctx.stroke();
       }
-      used.push({x,y});pin.style.transform='translate('+Math.round(x-15)+'px,'+Math.round(y-15)+'px)';
+      used.push({x,y});pin.style.transform='translate('+Math.round(x-11)+'px,'+Math.round(y-11)+'px)';
     }
   }
 }
