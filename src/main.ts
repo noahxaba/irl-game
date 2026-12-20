@@ -173,11 +173,14 @@ async function teleportToGps(): Promise<boolean> {
 }
 
 /**
- * Charge le modèle 3D détaillé du héros s'il existe (public/models/hero.glb).
+ * Par défaut, le héros est le personnage simple animé par le moteur de démarche (mouvements fluides).
+ * Le modèle 3D détaillé (public/models/hero.glb) reste disponible avec ?hero=glb.
  * Pour tester un autre modèle sans le publier : ajoute ?model=<adresse du .glb> au lien.
  */
 const modelOverride = new URLSearchParams(location.search).get('model');
+const wantGlb = modelOverride !== null || new URLSearchParams(location.search).get('hero') === 'glb';
 async function loadHeroModel(): Promise<void> {
+  if (!wantGlb) return;
   const url = modelOverride ?? HERO_MODEL.url;
   try {
     if (!modelOverride) {
