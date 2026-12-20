@@ -97,7 +97,7 @@ export class Season {
     this.sun.position.set(-40,60,30);
     scene.add(this.sky,this.sun,this.flakes);
   }
-  update(now:number,lat:number,lng:number,x:number,z:number,zoom:number,canvas:HTMLCanvasElement){
+  refresh(now:number,lat:number,lng:number,canvas:HTMLCanvasElement){
     if(now-this.last>=1000){
       this.last=now;
       this.flakes.material.uniforms.ratio.value=Math.min(2,canvas.width/Math.max(1,canvas.clientWidth));
@@ -114,6 +114,8 @@ export class Season {
       this.sun.intensity=2.8-2.37*night-.48*gold;
       this.pool.visible=night>.01;
     }
+  }
+  update(now:number,x:number,z:number,zoom:number){
     const flakes=this.flakes;
     flakes.visible=this.snow.value>0 && zoom>17 && !this.reduced.matches;
     if(!flakes.visible)return;

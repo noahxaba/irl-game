@@ -1,3 +1,4 @@
+import { celebrationTree, streetLights } from './festive';
 import { Season } from './season';
 import {StreetSpace,setStreetSpace,postIndex,type Seat} from './streetSpace';
 import { GroundDetail } from './surfaces';
@@ -320,6 +321,9 @@ export class CityDecorLayer implements CustomLayerInterface {
   private renderer!: THREE.WebGLRenderer;
   private readonly scene = new THREE.Scene();
   private readonly season = new Season(this.scene);
+  private readonly firs = new Kind(celebrationTree(this.season.pool),48);
+  private readonly garlands = new Kind(streetLights(),96);
+  private decorated=false;
   private readonly ground = new GroundDetail();
   private readonly camera = new THREE.Camera();
   private readonly trees = roundTreeKind();
@@ -367,7 +371,7 @@ export class CityDecorLayer implements CustomLayerInterface {
     this.center = start;
     this.buildingMesh.frustumCulled = false;
     for (const k of [this.trees, this.pines, this.poplars, this.bushes, this.lamps, this.seats, this.stripes, this.roofProps]) this.scene.add(k.group);
-    this.scene.add(this.ground.mesh, this.buildingMesh);
+    this.scene.add(this.ground.mesh, this.buildingMesh,this.firs.group,this.garlands.group);
     const {night,snow}=this.season;
     Object.assign(this.ground.mesh.material.uniforms,{uNight:night,uSnow:snow});
     buildingView.uNight=night;
@@ -455,7 +459,8 @@ export class CityDecorLayer implements CustomLayerInterface {
       return true;
     };
     type Item = { m: THREE.Matrix4; c?: THREE.Color };
-    const out = { seats: [] as Item[], tree: [] as Item[], pine: [] as Item[], poplar: [] as Item[], bush: [] as Item[], lamp: [] as Item[], stripe: [] as Item[], prop: [] as Item[] };
+    const festive=this.season.snow.value>0;
+    const out = { fir:[] as Item[],garland:[] as Item[], seats: [] as Item[], tree: [] as Item[], pine: [] as Item[], poplar: [] as Item[], bush: [] as Item[], lamp: [] as Item[], stripe: [] as Item[], prop: [] as Item[] };
     const pos = new THREE.Vector3(), quat = new THREE.Quaternion(), scl = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
     const put = (list: Item[], x: number, y: number, z: number, angle: number, sx: number, sy = sx, sz = sx, c?: THREE.Color) => {
       list.push({ m: new THREE.Matrix4().compose(pos.set(x, y, z), quat.setFromAxisAngle(up, angle), scl.set(sx, sy, sz)), c });
@@ -586,6 +591,7 @@ export class CityDecorLayer implements CustomLayerInterface {
             if (near([p.x, p.z]) && free(p.x, p.z, 3, 'dash')) put(out.stripe, p.x, 0, p.z, Math.atan2(p.dx, p.dz), 0.22, 1, 3);
           }
         // Mobilier le long des trottoirs.
+        let lastLamp:Pt|undefined;
         const step = avenue ? 13 : 24;
         for (let d = step / 2, i = 0; d < total; d += step, i++) {
           const p = at(d);
@@ -597,7 +603,20 @@ export class CityDecorLayer implements CustomLayerInterface {
             const x = p.x + nx * off * side, z = p.z + nz * off * side;
             if (buildings.hits(x, z, 0.8) || space.hits(x,z,.24)) continue;
             if (lampHere) {
-              if (free(x, z, 8, 'lamp')) put(out.lamp, x, 0, z, Math.atan2(-nx * side, -nz * side), 1);
+              if (free(x, z, 8, 'lamp')) {
+                if(festive && out.lamp.length<MAX_LAMPS && x*x+z*z<210*210){
+                  if(lastLamp){
+                    const [a,b]=lastLamp,dx=x-a,dz=z-b;
+                    const length=Math.hypot(dx,dz);
+                    let clear=length>=7 && length<=29;
+                    for(let j=1;clear && j<length;j++)
+                      clear=!buildings.hits(a+dx*j/length,b+dz*j/length,.28);
+                    if(clear)put(out.garland,(a+x)/2,0,(b+z)/2,Math.atan2(-dz,dx),length,1,1);
+                  }
+                  lastLamp=[x,z];
+                }
+                put(out.lamp, x, 0, z, Math.atan2(-nx * side, -nz * side), 1);
+              }
             } else if (avenue && free(x, z, 6, 'tree')) {
               const r = wr(x, z, 1);
               const sc = 0.85 + wr(x, z, 2) * 0.35;
@@ -632,7 +651,10 @@ export class CityDecorLayer implements CustomLayerInterface {
             if (!free(x, z, 5, 'park')) continue;
             const sc = 0.75 + rand(seed + 4) * 0.6;
             const a = rand(seed + 3) * 6.28;
-            if (r0 < 0.42) put(out.bush, x, 0, z, a, sc, sc, sc, pick(BUSHES, rand(seed + 5)));
+            if(festive && r0>=.42 && r0<.62 && x*x+z*z<180*180 &&
+               out.fir.length<26 && !space.hits(x,z,2.4) && !buildings.hits(x,z,2.4) &&
+               free(x,z,50,'fir'))put(out.fir,x,0,z,a,Math.min(1.14,sc));
+            else if (r0 < 0.42) put(out.bush, x, 0, z, a, sc, sc, sc, pick(BUSHES, rand(seed + 5)));
             else if (r0 < 0.62) put(out.pine, x, 0, z, a, sc, sc, sc, pick(PINES, rand(seed + 5)));
             else if (r0 < 0.7) put(out.poplar, x, 0, z, a, sc, sc, sc, pick(LEAVES, rand(seed + 5)));
             else put(out.tree, x, 0, z, a, sc, sc, sc, pick(LEAVES, rand(seed + 5)));
@@ -667,18 +689,30 @@ export class CityDecorLayer implements CustomLayerInterface {
             const tx=x-t*2.35,tz=z-c*2.35;
             if(valid(tx,tz) && free(tx,tz,7,'tree')){
               const size=.72+.19*wr(x,z,3);
-              put(out.tree,tx,0,tz,wr(x,z,5)*6.28,size,size,size,pick(LEAVES,wr(x,z,7)));
+              if(festive && out.fir.length<this.firs.max && x*x+z*z<180*180 &&
+                 !buildings.hits(tx,tz,2) && free(tx,tz,45,'squareFir')){
+                put(out.fir,tx,0,tz,angle,.95);
+              }else put(out.tree,tx,0,tz,wr(x,z,5)*6.28,size,size,size,pick(LEAVES,wr(x,z,7)));
             }
           }
       }
     }
+    this.firs.set(out.fir);
+    // When the district exceeds the budget, retain the nearest streets first.
+    if(out.garland.length>this.garlands.max){
+      const dist=(i:Item)=>i.m.elements[12]**2+i.m.elements[14]**2;
+      out.garland.sort((a,b)=>dist(a)-dist(b));
+    }
+    this.garlands.set(out.garland);
+    this.decorated=festive;
+    const gifts=out.fir.map(({m})=>({x:m.elements[12],z:m.elements[14],radius:1.43*m.elements[5]}));
     const posts=postIndex([...out.tree,...out.pine,...out.poplar,...out.lamp].map(item=>{
       const e=item.m.elements;
       return {x:e[12],z:e[14],radius:.46+.25*e[5]};
-    }));
+    }).concat(gifts));
     setStreetSpace(this.map,{x:om.x,y:om.y,unit,seats,posts});
     this.seats.set(out.seats);
-    for(const tree of [...out.tree,...out.pine,...out.poplar]){
+    for(const tree of [...out.fir,...out.tree,...out.pine,...out.poplar]){
       const e=tree.m.elements;
       this.ground.shade(e[12],e[14],e[5]*3.1);
     }
@@ -717,6 +751,8 @@ export class CityDecorLayer implements CustomLayerInterface {
 
   render(_gl: WebGLRenderingContext | WebGL2RenderingContext, options: maplibregl.CustomRenderMethodInput): void {
     const now = performance.now();
+    this.season.refresh(now,this.center.lat,this.center.lng,this.map.getCanvas());
+    if(this.decorated!==(this.season.snow.value>0))this.dirty=true;
     if (this.dirty && now - this.lastBuild > 1500 && (!this.origin || this.map.isSourceLoaded('osm') || now - this.lastBuild > 4500)) {
       this.dirty = false;
       this.lastBuild = now;
@@ -728,7 +764,7 @@ export class CityDecorLayer implements CustomLayerInterface {
 
     const pos = maplibregl.MercatorCoordinate.fromLngLat([this.center.lng,this.center.lat],0);
     const px=(pos.x-this.originX)/this.unitScale, pz=(pos.y-this.originY)/this.unitScale;
-    this.season.update(now,this.center.lat,this.center.lng,px,pz,this.map.getZoom(),this.map.getCanvas());
+    this.season.update(now,px,pz,this.map.getZoom());
     const angle=this.bearing*Math.PI/180;
     const fx=Math.sin(angle), fz=-Math.cos(angle);
     const pitch=this.map.getPitch();
@@ -741,7 +777,7 @@ export class CityDecorLayer implements CustomLayerInterface {
     const zoomFactor = Math.min(1, 2 ** (this.map.getZoom() - 20.25));
     buildingView.uHoleR.value=Math.min(w*.53,h*.36)*Math.min(1,Math.max(0,(pitch-23)/20))*zoomFactor;
     const reach=pitch<30 ? 0 : Math.min(34, 9*Math.tan(pitch*Math.PI/180));
-    for (const k of [this.trees,this.pines,this.poplars]) k.clearView(px,pz,fx,fz,reach);
+    for (const k of [this.trees,this.pines,this.poplars,this.firs]) k.clearView(px,pz,fx,fz,reach);
     this.renderer.resetState();
     this.renderer.render(this.scene, this.camera);
   }
