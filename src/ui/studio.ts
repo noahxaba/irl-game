@@ -8,7 +8,7 @@ export type Framing = 'corps' | 'buste' | 'visage';
 const FRAMES: Record<Framing, { y: number; dist: number; look: number }> = {
   corps: { y: 1.0, dist: 4.4, look: 0.9 },
   buste: { y: 1.46, dist: 2.2, look: 1.4 },
-  visage: { y: 1.64, dist: 1.05, look: 1.61 },
+  visage: { y: 1.66, dist: 0.95, look: 1.63 },
 };
 
 /**

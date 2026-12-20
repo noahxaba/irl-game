@@ -199,7 +199,10 @@ type AddFn = (parent: THREE.Object3D, geo: THREE.BufferGeometry, m: THREE.Materi
 
 function addHair(head: THREE.Group, a: Appearance, hair: THREE.Material, add: AddFn): void {
   const dome = (r: number, cut = 0.5) => new THREE.SphereGeometry(r, 18, 12, 0, Math.PI * 2, 0, Math.PI * cut);
-  switch (a.hairStyle) {
+  // Les coupes récentes reprennent la forme la plus proche pour ce personnage simple.
+  const near: Partial<Record<Appearance['hairStyle'], Appearance['hairStyle']>> = { degrade: 'rase', tresses: 'long', chignon: 'queue' };
+  const style: Appearance['hairStyle'] = near[a.hairStyle] ?? a.hairStyle;
+  switch (style) {
     case 'rase':
       add(head, dome(0.14, 0.42), hair, 0, 0.015, -0.005).scale.set(0.93, 1.1, 1.01);
       break;
@@ -484,6 +487,9 @@ const HAIR_FOR_STYLE: Record<Appearance['hairStyle'], string[]> = {
   afro: ['afro'],
   queue: ['ponytail', 'braid', 'long', 'bob'],
   long: ['long', 'bob', 'braid'],
+  degrade: ['short'],
+  tresses: ['braid', 'long', 'bob'],
+  chignon: ['ponytail', 'bob', 'short'],
 };
 const CLOTHES_PART_NAMES = ['suit', 'shirt', 'pants', 'jeans', 'tshirt', 'jacket', 'dress', 'hoodie'];
 

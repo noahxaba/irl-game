@@ -149,15 +149,38 @@ const GLSL_ZONES = {
   bottom: `(vBind.y < uWaistY + 0.02 && vBind.y > uHemY && abs(vBind.x) < 0.3)`,
   hair: `(
     vBind.y > mix(uHeadY - 0.02, uBrowY + 0.055, smoothstep(uHeadZ - 0.02, uHeadZ + 0.09, vBind.z)) - (abs(vBind.x) > 0.075 ? 0.03 : 0.0) &&
-    vBind.y > uHeadY - 0.06 && (vBind.y > uHeadY + 0.01 || abs(vBind.x) < 0.062) && abs(vBind.x) < 0.1 && vBind.z > uHeadZ - 0.13
+    vBind.y > uHeadY - 0.06 && (vBind.y > uHeadY + 0.01 || (abs(vBind.x) < 0.05 && vBind.z < uHeadZ - 0.06)) && abs(vBind.x) < 0.1 && vBind.z > uHeadZ - 0.13
   )`,
   beard: `(vBind.y < uBrowY - 0.06 && vBind.y > uHeadY - 0.07 && vBind.z > uHeadZ + 0.03 && abs(vBind.x) < 0.075 &&
     !(vBind.y > uBrowY - 0.105 && abs(vBind.x) < 0.028))`,
 };
 
+/**
+ * Agrandit l'œil et son contour (paupières) en douceur, façon dessin animé.
+ * Les uniformes uEyeX/Y/Z/R/Grow doivent être déclarés par le shader.
+ */
+const EYE_WARP = `vec3 eyeWarp(vec3 p) {
+  float sx = p.x > 0.0 ? 1.0 : -1.0;
+  vec2 d = vec2(p.x - sx * uEyeX, p.y - uEyeY);
+  float w = (1.0 - smoothstep(uEyeR * 0.9, uEyeR * 3.2, length(d))) * smoothstep(uEyeZ - 0.05, uEyeZ - 0.02, p.z);
+  p.xy += d * uEyeGrow * w;
+  return p;
+}`;
+
+const EYE_DECL = 'uniform float uEyeX; uniform float uEyeY; uniform float uEyeZ; uniform float uEyeR; uniform float uEyeGrow;';
+
+function withEyeWarp(sh: THREE.WebGLProgramParametersWithUniforms): void {
+  sh.vertexShader = sh.vertexShader
+    .replace('void main() {', `${EYE_WARP}\nvoid main() {`)
+    .replace('#include <morphtarget_vertex>', '#include <morphtarget_vertex>\n  transformed = eyeWarp(transformed);');
+}
+
 /** Épaisseur de chevelure par coiffure (m) et relief (boucles). */
 const HAIR_SHAPE: Record<Appearance['hairStyle'], { thick: number; bumps: number }> = {
   rase: { thick: 0.0025, bumps: 0 },
+  degrade: { thick: 0.0035, bumps: 0 },
+  tresses: { thick: 0.007, bumps: 0 },
+  chignon: { thick: 0.008, bumps: 0 },
   court: { thick: 0.006, bumps: 0 },
   boucles: { thick: 0.008, bumps: 0 },
   afro: { thick: 0.01, bumps: 0 },
@@ -179,6 +202,19 @@ export class StylizedCharacter implements CharacterRig {
   private hairU: Uniforms = {};
   private beardU: Uniforms = {};
   private beardMeshes: THREE.Object3D[] = [];
+  /** Yeux dessinés en shader (iris, pupille, reflet, paupière) et sourcils mobiles. */
+  /** Position et taille de l'œil (côté +x), partagées avec la peau pour agrandir l'œil en douceur. */
+  private eyeGeo = { uEyeX: { value: 0.03 }, uEyeY: { value: 1.69 }, uEyeZ: { value: 0.08 }, uEyeR: { value: 0.012 }, uEyeGrow: { value: 0.24 } };
+  private eyeU = {
+    uIris: { value: new THREE.Color() },
+    uLid: { value: 0 },
+    uLidBase: { value: 0 },
+    uLowLid: { value: 0 },
+  };
+  private browU = { uBrowC: { value: 1.7 }, uBrowUp: { value: 0 }, uBrowAngry: { value: 0 } };
+  private blinkIn = 2;
+  private blinkT = -1;
+  private faceMeshes: THREE.Mesh[] = [];
   private shoeMat = new THREE.MeshStandardMaterial({ color: '#ff8a3d', roughness: 0.6 });
   private extraHair: THREE.Object3D | null = null;
 
@@ -241,6 +277,7 @@ export class StylizedCharacter implements CharacterRig {
       uStubble: { value: new THREE.Color(a.hairColor) },
       uStubbleK: { value: 0 },
       uAnkleY: { value: mk.ankleY + 0.035 },
+      ...this.eyeGeo,
       // Mêmes réglages que les vêtements (objets partagés) : la peau couverte n'est pas dessinée.
       uHemY: this.bottomU.uHemY,
       uSleeveX: this.topU.uSleeveX,
@@ -266,6 +303,7 @@ export class StylizedCharacter implements CharacterRig {
           * (1.0 - smoothstep(0.035, 0.02, abs(vBind.x)) * smoothstep(uBrowY - 0.095, uBrowY - 0.1, vBind.y) * smoothstep(uBrowY - 0.125, uBrowY - 0.115, vBind.y));
         diffuseColor.rgb = mix(diffuseColor.rgb, uStubble * 0.8, uStubbleK * bw);`,
       );
+      withEyeWarp(sh);
       stylize(sh, 0.3);
     };
     skin.customProgramCacheKey = () => 'style-peau';
@@ -297,7 +335,11 @@ export class StylizedCharacter implements CharacterRig {
     };
     // Contour du corps (peau visible).
     const bodyInk = new THREE.MeshBasicMaterial({ color: INK, side: THREE.BackSide });
-    bodyInk.onBeforeCompile = (sh) => shellShader(sh, this.skinU, '0.0055', 'vBind.y > uAnkleY');
+    bodyInk.onBeforeCompile = (sh) => {
+      // Pas de contour encré à l'intérieur du visage (nez, front) : seulement sa silhouette.
+      shellShader(sh, this.skinU, '0.0055', 'vBind.y > uAnkleY && !(vBind.y > uNeckY && vBind.z > uHeadZ + 0.035 && abs(vBind.x) < 0.055)');
+      withEyeWarp(sh);
+    };
     bodyInk.customProgramCacheKey = () => 'contour-peau';
     skinned(bodyInk);
 
@@ -349,18 +391,90 @@ export class StylizedCharacter implements CharacterRig {
     // Barbe pleine seulement : sinon ses coques ne sont pas dessinées du tout (économie sur mobile).
     this.beardMeshes = [skinned(bdi), skinned(bdm)];
 
-    // Sourcils et yeux : sourcils à la couleur des cheveux.
+    // Yeux et sourcils façon dessin animé : grands yeux nets, paupières qui clignent, sourcils expressifs.
+    this.faceMeshes = [];
+    const skinColor = this.skinU.uSkin;
     model.traverse((o) => {
       const m = o as THREE.Mesh;
-      if (!m.isMesh || m === body) return;
-      // Yeux un peu plus grands : regard plus lisible, plus « dessin animé ».
-      const big = m.morphTargetDictionary?.Eyes_Large;
-      if (big !== undefined && m.morphTargetInfluences) m.morphTargetInfluences[big] = 0.7;
-      if (!/brow/i.test(m.name)) return;
-      const mat = m.material as THREE.MeshStandardMaterial;
-      mat.map = null;
-      mat.normalMap = null;
-      mat.userData.brows = true;
+      if (!m.isMesh || m === body || !m.morphTargetDictionary) return;
+      this.faceMeshes.push(m);
+      const pos = m.geometry.attributes.position;
+      if (/^eyes/i.test(m.name)) {
+        // Centre et taille de l'œil côté +x, lus sur le maillage au repos.
+        let n = 0, minY = 9, maxY = -9, maxZ = -9;
+        const c = new THREE.Vector3();
+        for (let i = 0; i < pos.count; i++) {
+          if (pos.getX(i) <= 0.005) continue;
+          c.x += pos.getX(i); c.y += pos.getY(i); n++;
+          minY = Math.min(minY, pos.getY(i)); maxY = Math.max(maxY, pos.getY(i)); maxZ = Math.max(maxZ, pos.getZ(i));
+        }
+        c.divideScalar(Math.max(1, n));
+        c.z = maxZ;
+        this.eyeGeo.uEyeX.value = c.x;
+        this.eyeGeo.uEyeY.value = c.y;
+        this.eyeGeo.uEyeZ.value = c.z;
+        this.eyeGeo.uEyeR.value = (maxY - minY) / 2;
+        // Mat : le reflet est dessiné dans l'iris (un reflet réel tombait sur la paupière).
+        const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, metalness: 0 });
+        mat.onBeforeCompile = (sh) => {
+          Object.assign(sh.uniforms, this.eyeU, this.eyeGeo, { uSkinLid: skinColor });
+          sh.vertexShader = sh.vertexShader
+            .replace('void main() {', `varying vec3 vBind;\n${EYE_DECL}\n${EYE_WARP}\nvoid main() {`)
+            .replace('#include <morphtarget_vertex>', '#include <morphtarget_vertex>\n  vBind = transformed;\n  transformed = eyeWarp(transformed);');
+          sh.fragmentShader = sh.fragmentShader
+            .replace('void main() {', `uniform float uEyeX; uniform float uEyeY; uniform float uEyeZ; uniform float uEyeR;
+uniform vec3 uIris; uniform float uLid; uniform float uLowLid; uniform vec3 uSkinLid;
+varying vec3 vBind;
+void main() {`)
+            .replace('#include <map_fragment>', `#include <map_fragment>
+  {
+    float sx = vBind.x > 0.0 ? 1.0 : -1.0;
+    float ry = uEyeR * 1.15;
+    vec2 d = vec2((vBind.x - sx * uEyeX) * sx, vBind.y - uEyeY);
+    float front = smoothstep(uEyeZ - ry * 1.2, uEyeZ - ry * 0.5, vBind.z);
+    float r = length(d);
+    float ir = ry * 0.68;
+    vec3 col = vec3(0.97, 0.95, 0.92);
+    col = mix(col, uIris * 0.45, (1.0 - smoothstep(ir * 0.92, ir, r)) * front);
+    col = mix(col, uIris * (1.1 - 0.4 * smoothstep(0.0, ir, d.y + ir * 0.4)), (1.0 - smoothstep(ir * 0.74, ir * 0.84, r)) * front);
+    col = mix(col, vec3(0.03), (1.0 - smoothstep(ir * 0.34, ir * 0.42, r)) * front);
+    float hl = 1.0 - smoothstep(ir * 0.13, ir * 0.2, length(d - vec2(-ir * 0.32 * sx, ir * 0.36)));
+    col = mix(col, vec3(1.0), hl * front);
+    // Paupière supérieure (clignement, regard déterminé) avec un trait de cils.
+    float lid = uEyeY + ry * 1.05 - 2.1 * ry * uLid;
+    col = mix(col, vec3(0.06), smoothstep(lid - ry * 0.22, lid - ry * 0.12, vBind.y));
+    col = mix(col, uSkinLid * 0.9, step(lid, vBind.y));
+    // Paupière inférieure qui remonte quand le personnage sourit.
+    col = mix(col, uSkinLid * 0.95, step(vBind.y, uEyeY - ry * 1.05 + 2.1 * ry * uLowLid));
+    // Hors de l'ovale de l'œil (coin interne, bord du globe) : couleur de la peau.
+    col = mix(col, uSkinLid * 0.92, smoothstep(ry * 0.95, ry * 1.05, length(d * vec2(0.72, 1.2))));
+    // Coin externe bas (morceau du globe qui dépasse) : peau.
+    col = mix(col, uSkinLid * 0.92, step(d.y, -0.12 * ry) * step(0.3 * ry, d.x));
+    diffuseColor.rgb = col;
+  }`);
+        };
+        mat.customProgramCacheKey = () => 'yeux-dessines';
+        m.material = mat;
+      } else if (/brow/i.test(m.name)) {
+        let cy = 0;
+        for (let i = 0; i < pos.count; i++) cy += pos.getY(i);
+        this.browU.uBrowC.value = cy / Math.max(1, pos.count);
+        const mat = new THREE.MeshStandardMaterial({ color: 0x222222, roughness: 0.8 });
+        mat.onBeforeCompile = (sh) => {
+          Object.assign(sh.uniforms, this.browU, this.eyeGeo);
+          sh.vertexShader = sh.vertexShader
+            .replace('void main() {', `uniform float uBrowC; uniform float uBrowUp; uniform float uBrowAngry;\n${EYE_DECL}\n${EYE_WARP}\nvoid main() {`)
+            .replace('#include <morphtarget_vertex>', `#include <morphtarget_vertex>
+  // Sourcils plus fins, levés (surprise) ou froncés vers le centre (détermination).
+  transformed.y = uBrowC + (transformed.y - uBrowC) * 0.72 + uBrowUp
+    - uBrowAngry * 0.007 * (1.0 - smoothstep(0.012, 0.05, abs(transformed.x)))
+    + uBrowAngry * 0.002 * smoothstep(0.03, 0.06, abs(transformed.x));
+  transformed = eyeWarp(transformed);`);
+        };
+        mat.customProgramCacheKey = () => 'sourcils-mobiles';
+        mat.userData.brows = true;
+        m.material = mat;
+      }
     });
 
     addSneakers(model, this.shoeMat);
@@ -416,7 +530,22 @@ export class StylizedCharacter implements CharacterRig {
     setM('Jaw_Narrow', 1 - a.jaw * 2);
     setM('Jaw_Broad', a.jaw * 2 - 1);
     setM('Nose_Wide', a.nose);
-    setM('Mouth_Smile', a.smile);
+    // Expression habituelle : bouche, yeux, sourcils et paupières.
+    const ex = a.expression ?? 'souriant';
+    setM('Mouth_Smile', ex === 'souriant' ? Math.max(a.smile, 0.8) : ex === 'neutre' ? a.smile : a.smile * 0.3);
+    setM('Mouth_Fine', ex === 'determine' ? 0.6 : 0);
+    setM('Mouth_Wide', ex === 'surpris' ? 0.45 : 0);
+    for (const fm of this.faceMeshes) {
+      const d = fm.morphTargetDictionary!, w = fm.morphTargetInfluences!;
+      if (d.Eyes_Large !== undefined) w[d.Eyes_Large] = ex === 'surpris' ? 1 : 0.7;
+      if (d.Eyes_Narrow !== undefined) w[d.Eyes_Narrow] = ex === 'souriant' ? 0.25 : ex === 'determine' ? 0.2 : 0;
+    }
+    this.eyeU.uIris.value.set(a.eyeColor ?? '#5a3b22');
+    this.eyeU.uLidBase.value = ex === 'determine' ? 0.18 : ex === 'surpris' ? -0.05 : ex === 'souriant' ? 0.06 : 0.04;
+    this.eyeU.uLid.value = this.eyeU.uLidBase.value;
+    this.eyeU.uLowLid.value = ex === 'souriant' ? 0.2 : ex === 'determine' ? 0.08 : 0;
+    this.browU.uBrowUp.value = ex === 'surpris' ? 0.007 : ex === 'souriant' ? 0.002 : 0;
+    this.browU.uBrowAngry.value = ex === 'determine' ? 1 : 0;
     // Volume de la coiffure (mèches ou boucles), accroché à la tête.
     if (this.extraHair) this.extraHair.removeFromParent();
     this.extraHair = buildHairVolume(a, this.model!, m);
@@ -431,6 +560,19 @@ export class StylizedCharacter implements CharacterRig {
 
   update(dt: number, speed: number): void {
     if (!this.driver) return;
+    // Clignement des yeux toutes les 2 à 5 s (environ 0,15 s).
+    this.blinkIn -= dt;
+    if (this.blinkIn <= 0 && this.blinkT < 0) {
+      this.blinkT = 0;
+      this.blinkIn = 2 + Math.random() * 3;
+    }
+    let close = 0;
+    if (this.blinkT >= 0) {
+      this.blinkT += dt;
+      close = Math.sin(Math.min(1, this.blinkT / 0.16) * Math.PI);
+      if (this.blinkT > 0.16) this.blinkT = -1;
+    }
+    this.eyeU.uLid.value = this.eyeU.uLidBase.value + (1 - this.eyeU.uLidBase.value) * close;
     const yaw = this.object.rotation.y;
     let dYaw = this.lastYaw === null ? 0 : yaw - this.lastYaw;
     dYaw = Math.atan2(Math.sin(dYaw), Math.cos(dYaw));
@@ -473,10 +615,38 @@ function buildHairVolume(a: Appearance, model: THREE.Object3D, m: Marks): THREE.
   /** Limite basse de la chevelure : dégage le front et le visage, descend sur les côtés et la nuque. */
   const maxPhi = (theta: number) => {
     const front = Math.cos(theta); // 1 devant, -1 derrière
-    return front > 0 ? THREE.MathUtils.lerp(1.62, 0.9, front) : THREE.MathUtils.lerp(1.62, 1.95, -front);
+    return front > 0 ? THREE.MathUtils.lerp(1.62, 0.72, front) : THREE.MathUtils.lerp(1.62, 1.95, -front);
   };
   const curly = a.hairStyle === 'boucles' || a.hairStyle === 'afro';
-  if (curly) {
+  if (a.hairStyle === 'chignon') {
+    // Cheveux tirés (coque lisse) et chignon rond sur l'arrière du sommet.
+    const bunPos = onSkull(dir(0.75, Math.PI), 0.04);
+    put(unit, bunPos, q.identity(), new THREE.Vector3(0.052, 0.048, 0.05));
+    put(unit, onSkull(dir(0.75, Math.PI), 0.008), q.identity(), new THREE.Vector3(0.042, 0.03, 0.04));
+  } else if (a.hairStyle === 'tresses') {
+    // Nattes fines tombant autour de la nuque, chacune en perles de cheveux.
+    for (let j = 0; j < 15; j++) {
+      const theta = Math.PI + (j - 7) * 0.22;
+      const d = dir(1.55 + 0.1 * Math.abs(Math.cos(theta)), theta);
+      const start = onSkull(d, 0.006);
+      const out = new THREE.Vector3(d.x, 0, d.z).normalize();
+      const len = 9 + Math.floor(hash(j + 90) * 3);
+      for (let b = 0; b < len; b++) {
+        const pos = start.clone().add(new THREE.Vector3(0, -b * 0.024, 0)).addScaledVector(out, 0.012 + b * 0.002);
+        put(unit, pos, q.identity(), new THREE.Vector3(0.012, 0.015, 0.012));
+      }
+    }
+    // Rangs tressés sur le dessus, de l'avant vers l'arrière.
+    for (let r = -2; r <= 2; r++) {
+      for (let b = 0; b < 14; b++) {
+        const phi = 0.08 + b * 0.115;
+        const theta = r * 0.32;
+        // Le rang suit le crâne : vers l'avant au début, puis sur le dessus et l'arrière.
+        const d = phi < 0.9 ? dir(0.9 - phi, theta) : dir(phi - 0.9, Math.PI - theta);
+        put(unit, onSkull(d, 0.003), q.identity(), new THREE.Vector3(0.011, 0.009, 0.011));
+      }
+    }
+  } else if (curly) {
     // Grappes de boucles réparties régulièrement (spirale de Fibonacci) sur la calotte.
     const afro = a.hairStyle === 'afro';
     const n = afro ? 90 : 70;
@@ -497,7 +667,8 @@ function buildHairVolume(a: Appearance, model: THREE.Object3D, m: Marks): THREE.
     const long = a.hairStyle === 'long';
     const queue = a.hairStyle === 'queue';
     // Court et queue : mèches plaquées, plus larges et plates ; long : mèches plus épaisses.
-    const rows = long ? [0.25, 0.62, 0.98, 1.34, 1.7] : [0.2, 0.55, 0.9, 1.22, 1.5];
+    const degrade = a.hairStyle === 'degrade';
+    const rows = long ? [0.25, 0.62, 0.98, 1.34, 1.7] : degrade ? [0.2, 0.5, 0.8] : [0.2, 0.55, 0.9, 1.22, 1.5];
     let k = 0;
     for (const [ri, phi] of rows.entries()) {
       const count = ri === 0 ? 5 : 9 + ri * 2;
@@ -511,9 +682,9 @@ function buildHairVolume(a: Appearance, model: THREE.Object3D, m: Marks): THREE.
         const side = new THREE.Vector3().crossVectors(d, flow).normalize();
         const basis = new THREE.Matrix4().makeBasis(side, d, flow);
         q.setFromRotationMatrix(basis);
-        const len = (long ? 0.065 : 0.05) * (0.85 + 0.3 * hash(k + 7));
-        const thick = long ? 0.016 : 0.011;
-        put(unit, onSkull(d, thick * 0.3).addScaledVector(flow, len * 0.3), q, new THREE.Vector3(long ? 0.036 : 0.046, thick, len));
+        const len = (long ? 0.065 : degrade ? 0.04 : 0.05) * (0.85 + 0.3 * hash(k + 7));
+        const thick = long ? 0.016 : degrade ? 0.009 : 0.011;
+        put(unit, onSkull(d, degrade ? -0.002 : thick * 0.3).addScaledVector(flow, len * 0.3), q, new THREE.Vector3(long ? 0.036 : 0.046, thick, len));
       }
     }
     if (long) {

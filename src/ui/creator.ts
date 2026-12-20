@@ -1,5 +1,5 @@
 import {
-  BEARDS, BOTTOMS, CLOTH_COLORS, HAIR_COLORS, HAIR_STYLES, OUTFITS, SKIN_TONES, randomAppearance,
+  BEARDS, BOTTOMS, CLOTH_COLORS, EXPRESSIONS, EYE_COLORS, HAIR_COLORS, HAIR_STYLES, OUTFITS, SKIN_TONES, randomAppearance,
   type Appearance,
 } from '../characters/appearance';
 import { Studio, type Framing } from './studio';
@@ -52,7 +52,7 @@ export function openCreator(
       r.append(el('div', 'creator-label', label), ...content);
       return r;
     };
-    const swatches = (colors: string[], key: 'skin' | 'hairColor' | 'jacketColor' | 'topColor' | 'pantsColor' | 'shoesColor') => {
+    const swatches = (colors: string[], key: 'skin' | 'hairColor' | 'eyeColor' | 'jacketColor' | 'topColor' | 'pantsColor' | 'shoesColor') => {
       const wrap = el('div', 'swatches');
       for (const c of colors) {
         const b = el('button', 'swatch');
@@ -121,6 +121,8 @@ export function openCreator(
         row('Hanches', slider('hips', -1, 1, 0.01)),
       ],
       Visage: () => [
+        row('Expression', chips(EXPRESSIONS, () => a.expression, (v) => set('expression', v))),
+        row('Yeux', swatches(EYE_COLORS, 'eyeColor')),
         row('Visage (rond ↔ carré)', slider('face', 0, 1, 0.01)),
         row('Mâchoire', slider('jaw', 0, 1, 0.01)),
         row('Nez', slider('nose', 0, 1, 0.01)),
