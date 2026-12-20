@@ -155,28 +155,6 @@ export class SkeletonDriver {
     this.rotateWorld(bone, q);
   }
 
-  /** Pose actuelle de tous les os (pour fondre deux sources de mouvement). */
-  snapshot(out: { q: THREE.Quaternion; p: THREE.Vector3 }[] = []): { q: THREE.Quaternion; p: THREE.Vector3 }[] {
-    let i = 0;
-    for (const b of this.rest.keys()) {
-      const s = out[i] ?? (out[i] = { q: new THREE.Quaternion(), p: new THREE.Vector3() });
-      s.q.copy(b.quaternion);
-      s.p.copy(b.position);
-      i++;
-    }
-    return out;
-  }
-
-  /** Mélange la pose actuelle avec une pose enregistrée : w = 1 garde la pose actuelle, 0 reprend l'enregistrée. */
-  blendWith(saved: { q: THREE.Quaternion; p: THREE.Vector3 }[], w: number): void {
-    let i = 0;
-    for (const b of this.rest.keys()) {
-      const s = saved[i++];
-      b.quaternion.slerp(s.q, 1 - w);
-      b.position.lerpVectors(s.p, b.position, w);
-    }
-  }
-
   /**
    * Ajoute par-dessus la pose actuelle (venue des clips capturés) : buste penché en accélérant,
    * tête et épaules tournées vers le virage. Angles en radians, repère du personnage.

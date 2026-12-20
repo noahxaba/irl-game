@@ -30,14 +30,7 @@ export function openCreator(
     const turn = el('button', 'studio-turn', '↺');
     turn.setAttribute('aria-label', 'Remettre de face');
     turn.addEventListener('click', () => studio.resetTurn());
-    // Gestes à essayer sur le personnage.
-    const gestures = el('div', 'studio-emotes');
-    for (const [kind, label] of [['salut', '👋 Salut'], ['danse', '🕺 Danse'], ['victoire', '🏆 Victoire']] as const) {
-      const b = el('button', 'studio-emote', label);
-      b.addEventListener('click', () => studio.emote(kind));
-      gestures.append(b);
-    }
-    overlay.append(studio.element, turn, gestures, panel);
+    overlay.append(studio.element, turn, panel);
     root.append(overlay);
 
     const tabs = el('div', 'creator-tabs');
@@ -89,7 +82,7 @@ export function openCreator(
       }
       return wrap;
     };
-    const slider = (key: 'build' | 'traits' | 'shoulders' | 'hips' | 'height' | 'hero' | 'face' | 'jaw' | 'nose' | 'smile', min: number, max: number, step: number) => {
+    const slider = (key: 'build' | 'traits' | 'shoulders' | 'hips' | 'height' | 'hero' | 'face' | 'jaw' | 'nose' | 'smile' | 'faceLength' | 'noseTip' | 'eyeSize', min: number, max: number, step: number) => {
       const s = el('input', 'slider') as HTMLInputElement;
       s.type = 'range';
       s.min = String(min);
@@ -131,9 +124,12 @@ export function openCreator(
       Visage: () => [
         row('Expression', chips(EXPRESSIONS, () => a.expression, (v) => set('expression', v))),
         row('Yeux', swatches(EYE_COLORS, 'eyeColor')),
+        row('Taille des yeux', slider('eyeSize', 0, 1, 0.01)),
         row('Visage (rond ↔ carré)', slider('face', 0, 1, 0.01)),
+        row('Visage (court ↔ allongé)', slider('faceLength', 0, 1, 0.01)),
         row('Mâchoire', slider('jaw', 0, 1, 0.01)),
-        row('Nez', slider('nose', 0, 1, 0.01)),
+        row('Nez (fin ↔ large)', slider('nose', 0, 1, 0.01)),
+        row('Nez (droit ↔ retroussé)', slider('noseTip', 0, 1, 0.01)),
         row('Sourire', slider('smile', 0, 1, 0.01)),
       ],
       Tenue: () => [
