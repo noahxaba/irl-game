@@ -1,4 +1,5 @@
 import {distanceMeters,type LngLat} from '../core/geo';
+import type {Outfit} from '../characters/appearance';
 
 export const shops=[
   {name:'Le Panier',kind:'Épicerie',color:'#87edbd',path:'M3 9h18l-3 11H6L3 9ZM7 9l4-6m6 6-4-6M9 13v3m6-3v3'},
@@ -88,7 +89,7 @@ export function transact(s:Save,a:Action,area:District,index:number,p:LngLat):st
   s.log=[message,...s.log].slice(0,12);
   return message;
 }
-export type Look={outfit:'chemise'|'debardeur';topColor:string;pantsColor:string;shoesColor:string;jacketColor:string;jacket:boolean};
+export type Look={outfit:Outfit;topColor:string;pantsColor:string;shoesColor:string;jacketColor:string;jacket:boolean};
 function style(name:string,price:number,outfit:Look['outfit'],top:string,bottom:string,shoes:string){
   return {name,price,look:{outfit,topColor:top,pantsColor:bottom,shoesColor:shoes,jacketColor:top,jacket:outfit==='chemise'}};
 }
