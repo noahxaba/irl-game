@@ -2,21 +2,10 @@ import { type LngLat, offsetMeters } from '../core/geo';
 import type { Joystick } from './joystick';
 import type { Navigator } from '../map/roads';
 
-/** Vitesse max au joystick poussé à fond (m/s). Le perso est affiché ×1,85 : ça correspond à un sprint. */
-export const MAX_SPEED = 10;
-/**
- * Inertie, en m/s² : on gagne vite de la vitesse au départ, moins vite près du sprint,
- * et on freine plus fort qu'on n'accélère (comme un vrai coureur qui plante ses appuis).
- */
-const ACCEL = 26;
-const BRAKE = 34;
-/** Accélération latérale max : plus on court vite, plus le virage est large. */
-const GRIP = 45;
-/** Rotation sur place (à l'arrêt ou en marchant lentement), en °/s. */
-const PIVOT_RATE = 720;
-/** Ressort amorti de la rotation (pivote vite, sans à-coup ni dépassement). */
-const TURN_STIFFNESS = 22;
-
+// Le modèle est agrandi à 1,85. À mi-course le pas correspond à sa marche.
+export const MAX_SPEED = 8.6;
+const MAX_TURN_RATE = 750;
+const TURN_STIFFNESS = 21;
 const angleDiff = (from: number, to: number) => ((to - from + 540) % 360) - 180;
 const LAST_POS_KEY = 'irl.lastPosition.v1';
 
@@ -34,8 +23,7 @@ export class Player {
   private saveTimer = 0;
   nav: Navigator | null = null;
 
-  /** persist = false : ne retient pas la position (page de test). */
-  constructor(start: LngLat, private readonly joystick: Joystick, private readonly persist = true) {
+  constructor(start: LngLat, private readonly joystick: Joystick, private readonly persist=true) {
     this.position = { ...start };
   }
 
@@ -44,11 +32,8 @@ export class Player {
   }
 
   private steer(diff: number, dt: number): void {
-    // Rotation limitée par l'adhérence : demi-tour serré en marchant, grande courbe en sprint.
-    const maxRate = Math.min(PIVOT_RATE, ((GRIP / Math.max(0.1, this.currentSpeed)) * 180) / Math.PI);
-    const step = Math.sign(diff) * Math.min(maxRate * dt, Math.abs(diff) * (1 - Math.exp(-TURN_STIFFNESS * dt)));
-    const rate = step / Math.max(dt, 0.001);
-    this.turnRate += (rate - this.turnRate) * (1 - Math.exp(-dt / 0.06));
+    const step = Math.sign(diff) * Math.min(MAX_TURN_RATE * dt, Math.abs(diff) * (1 - Math.exp(-TURN_STIFFNESS * dt)));
+
     this.heading = (this.heading + step + 360) % 360;
   }
 
@@ -74,61 +59,66 @@ export class Player {
   }
 
   stop(): void {
-    this.currentSpeed = this.turnRate = this.velocity.east = this.velocity.north = 0;
+    this.turnRate = this.velocity.east = this.velocity.north = 0;
   }
 
   teleport(p: LngLat): void {
     this.position = { ...p };
-    this.velocity.east = this.velocity.north = 0;
-    this.currentSpeed = 0;
-    localStorage.setItem(LAST_POS_KEY, JSON.stringify(p));
+    this.stop();
+    if(this.persist)localStorage.setItem(LAST_POS_KEY, JSON.stringify(p));
   }
 
-  /** Vitesse actuelle (m/s), dans la direction où regarde le personnage. */
-  private currentSpeed = 0;
   /** Vitesse de rotation actuelle (°/s, positive = vers la droite). Sert à pencher le personnage dans les virages. */
   turnRate = 0;
 
   /**
    * Appelé à chaque image. Le joystick est relatif à l'écran :
-   * le personnage se tourne vers la direction du doigt (haut = droit devant) et avance là où il regarde,
-   * avec de l'élan : il accélère, freine et prend ses virages comme un vrai corps.
+   * le personnage part exactement dans la direction du doigt (haut = droit devant).
    * Petite poussée = marche, poussée à fond = course.
    */
   update(dt: number, cameraBearingDeg: number): void {
     const { x, y } = this.joystick.value;
     const push = Math.min(1, Math.hypot(x, y));
     if (dt <= 0) return;
-    let targetSpeed = MAX_SPEED * push ** 1.4;
-    const wanted = push ? (cameraBearingDeg + Math.atan2(x, y) * 180 / Math.PI + 360) % 360 : this.heading;
-    const diff = angleDiff(this.heading, wanted);
-    // Demi-tour en pleine course : on freine d'abord, on se retourne ensuite.
-    const reversing = Math.abs(diff) > 120 && this.currentSpeed > 2.5;
-    if (reversing) targetSpeed = 0;
-    else {
-      this.steer(diff, dt);
-      // On ralentit naturellement dans les virages serrés.
-      targetSpeed *= 1 - 0.4 * Math.min(1, Math.abs(diff) / 100) ** 2;
+    // Pas de 1/120 s au maximum. Même en cas de saccade, un déplacement
+    // élémentaire reste inférieur à huit centimètres.
+    const steps=Math.ceil(dt*120);
+    const h=dt/steps;
+    // Marche fine au centre, course à trois quarts, sprint en butée.
+    const target=push<=.5 ? 5.2*push : push<=.8 ? 2.6+10*(push-.5) : 5.6+(MAX_SPEED-5.6)*(push-.8)*5;
+    const yaw=(cameraBearingDeg+(this.joystick.travelOffset??0))*Math.PI/180;
+    const east=(x*Math.cos(yaw)+y*Math.sin(yaw))/Math.max(.00001,push);
+    const north=(y*Math.cos(yaw)-x*Math.sin(yaw))/Math.max(.00001,push);
+    const v=this.velocity;
+    const previous=this.heading;
+    for(let i=0;i<steps;i++){
+      const speed=this.speed;
+      if(!push && speed<.035){this.stop();break;}
+      const alignment=speed>.1 ? (east*v.east+north*v.north)/speed : 1;
+      const reversing=push>0 && alignment<-.5 && speed>.35;
+      // Freinage appuyé avant un demi-tour. Le pied extérieur amortit les virages.
+      const tau=!push ? .055 : reversing ? .043 : alignment<.75 ? .074 : target<speed ? .09 : .145;
+      const blend=1-Math.exp(-h/tau);
+      const aim=reversing ? 0 : target;
+      const vx=v.east+(east*aim-v.east)*blend;
+      const vz=v.north+(north*aim-v.north)*blend;
+      const from=this.position;
+      const next=offsetMeters(from,vx*h,vz*h);
+      this.position=this.nav ? this.nav.constrain(from,next) : next;
+      // Annuler la composante bloquée. Aucune réserve de vitesse contre un mur.
+      v.east=(this.position.lng-from.lng)*111320*Math.cos(from.lat*Math.PI/180)/h;
+      v.north=(this.position.lat-from.lat)*111320/h;
+      if(push){
+        const heading=reversing || this.speed<.18 ? Math.atan2(east,north) : Math.atan2(v.east,v.north);
+        this.steer(angleDiff(this.heading,(heading*180/Math.PI+360)%360),h);
+      }
     }
-    if (!push || reversing) this.turnRate *= Math.exp(-dt / 0.08);
-    const speeding = targetSpeed > this.currentSpeed;
-    const maxDelta = (speeding ? ACCEL * (1 - 0.5 * this.currentSpeed / MAX_SPEED) : BRAKE) * dt;
-    const delta = (targetSpeed - this.currentSpeed) * (1 - Math.exp(-dt / 0.09));
-    this.currentSpeed += Math.sign(delta) * Math.min(Math.abs(delta), maxDelta);
-    if (this.currentSpeed < .05 && !targetSpeed) this.currentSpeed = 0;
-    const h = this.heading * Math.PI / 180;
-    const before = this.position;
-    const steps = Math.max(1, Math.ceil(this.currentSpeed * dt / .2));
-    for (let n = 0; n < steps && this.currentSpeed; n++) {
-      const d = this.currentSpeed * dt / steps;
-      const next = offsetMeters(this.position, Math.sin(h)*d, Math.cos(h)*d);
-      this.position = this.nav ? this.nav.constrain(this.position, next) : next;
-    }
-    this.velocity.east = (this.position.lng - before.lng) * 111320 * Math.cos(before.lat*Math.PI/180) / dt;
-    this.velocity.north = (this.position.lat - before.lat) * 111320 / dt;
-    if (!this.persist || (!this.currentSpeed && !this.saveTimer)) return;
+    const rate=angleDiff(previous,this.heading)/dt;
+    this.turnRate+=(rate-this.turnRate)*(1-Math.exp(-dt/.06));
+    if(!this.persist)return;
+    if (!this.speed && !this.saveTimer) return;
     this.saveTimer += dt;
-    if (!this.currentSpeed || this.saveTimer > 2) {
+    if (!this.speed || this.saveTimer > 2) {
       this.saveTimer = 0;
       localStorage.setItem(LAST_POS_KEY, JSON.stringify(this.position));
     }
