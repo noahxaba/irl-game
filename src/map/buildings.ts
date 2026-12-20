@@ -6,7 +6,8 @@ import * as THREE from 'three';
  * s'estompe proprement au loin (pas de fourmillement).
  *
  * Styles de façade :
- *  0 classique (balcons filants, toit mansardé), 1 tour de verre, 2 maison colorée à volets, 3 bureaux à bandeaux.
+ *  0 classique (balcons filants, toit mansardé), 1 tour de verre, 2 maison colorée à volets, 3 bureaux à bandeaux,
+ *  4 brique (linteaux de pierre), 5 église (baies en arc, vitraux), 6 entrepôt (grandes verrières à petits carreaux).
  */
 
 export type Footprint = {
@@ -15,12 +16,36 @@ export type Footprint = {
   height: number;
   base: number;
   seed: number;
+  hint?: BuildingHint;
 };
 
-const WALLS = ['#e9e3d6','#d7d2c8','#c88469','#d2dbdc','#c7b9a5','#f1e7d2','#dfb5a2','#96b4b5','#e2c7af','#d0aa81','#c8c8bc'];
-const GLASS_WALLS = ['#739097','#859eac','#647d91','#91adb1'];
-const ROOFS = ['#667787','#707d85','#a36044','#526573','#996652'];
+/**
+ * Ce que la carte dit d'un immeuble, pour choisir une façade crédible au lieu d'un tirage au hasard.
+ * district / block : graines stables du quartier (~220 m) et de l'îlot (~80 m) ; landuse : zone OSM
+ * (residential, commercial, industrial…) ; shop / worship : commerce ou lieu de culte à l'intérieur ;
+ * colour : couleur de façade renseignée dans OSM.
+ */
+export type BuildingHint = {
+  district: number;
+  block: number;
+  landuse?: string;
+  shop?: boolean;
+  worship?: boolean;
+  colour?: string;
+};
+
+/** Familles de façades d'un quartier, toutes dessinées dans le shader (aucune image). */
+const Facade = { Classic: 0, Glass: 1, House: 2, Office: 3, Brick: 4, Church: 5, Industrial: 6 } as const;
+type Facade = (typeof Facade)[keyof typeof Facade];
+
+const STONE = ['#e9e3d6', '#e2d6bf', '#efe5cf', '#d9cdb5', '#e6dccb'];
+const PASTEL = ['#dfb5a2', '#e2c7af', '#96b4b5', '#f1e7d2', '#c88469', '#d0aa81', '#e8c08f', '#b9c7b0'];
+const BRICK = ['#b0644d', '#a85a48', '#bb7259', '#9c5647', '#c27e62'];
+const MODERN = ['#d2dbdc', '#c8c8bc', '#d7d2c8', '#c7b9a5'];
+const GLASS_WALLS = ['#739097', '#859eac', '#647d91', '#91adb1'];
 const SLATE = '#505e72';
+const TILES = ['#a36044', '#996652', '#b0694b'];
+const FLAT = ['#667787', '#707d85', '#526573'];
 
 export type Style = { style: number; floor: number; bay: number; awning: number; wall: THREE.Color; roof: THREE.Color; lit: number };
 
@@ -28,26 +53,72 @@ const rnd = (seed: number, k: number) => {
   const s = Math.sin(seed * 12.9898 + k * 78.233) * 43758.5453;
   return s - Math.floor(s);
 };
+const pickOf = <T,>(list: T[], r: number) => list[Math.floor(r * list.length) % list.length];
+const INDUSTRY = new Set(['industrial', 'railway', 'quarry', 'garages']);
+const BUSINESS = new Set(['commercial', 'retail']);
 
+/**
+ * Style d'un immeuble : d'abord ce que dit la carte (lieu de culte, zone industrielle, commerces),
+ * puis la « famille » du quartier, partagée par ses voisins pour que les rues restent cohérentes.
+ * Quelques exceptions par immeuble évitent l'effet copier-coller.
+ */
 export function styleFor(b: Footprint): Style {
   const r = (k: number) => rnd(b.seed, k);
+  const hint = b.hint;
+  const d = (k: number) => rnd(hint?.district ?? b.seed, k);
+  const blk = (k: number) => rnd(hint?.block ?? b.seed, k);
   const h = b.height;
-  let style: number;
-  if (h <= 8) style = r(1) < 0.65 ? 2 : 0;
-  else if (h <= 32) style = r(1) < 0.6 ? 0 : r(1) < 0.82 ? 2 : 3;
-  else style = r(1) < 0.6 ? 1 : 3;
-  const wallHex = style === 1 ? GLASS_WALLS[Math.floor(r(2) * GLASS_WALLS.length)] : WALLS[Math.floor(r(2) * WALLS.length)];
-  const wall = new THREE.Color(wallHex).offsetHSL((r(3) - 0.5) * 0.03, (r(4) - 0.5) * 0.08, (r(5) - 0.5) * 0.06);
-  const roof = new THREE.Color(style === 0 && h > 11 ? SLATE : ROOFS[Math.floor(r(6) * ROOFS.length)]).offsetHSL(0, 0, (r(7) - 0.5) * 0.06);
+  const land = hint?.landuse ?? '';
+  // Famille du quartier : pierre de taille, brique ou faubourg coloré.
+  const fam = d(1) < 0.46 ? 'stone' : d(1) < 0.74 ? 'brick' : 'pastel';
+  const odd = r(1) < 0.12; // l'immeuble qui ne fait pas comme ses voisins
+  let style: Facade;
+  if (hint?.worship && h >= 6) style = Facade.Church;
+  else if (INDUSTRY.has(land)) style = h > 22 ? Facade.Office : Facade.Industrial;
+  else if (h > 32) style = (d(2) < 0.55) !== odd ? Facade.Glass : Facade.Office;
+  else if (BUSINESS.has(land) && h > 14 && d(3) < 0.5) style = odd ? Facade.Classic : Facade.Office;
+  else if (h <= 8) style = fam === 'brick' ? (odd ? Facade.House : Facade.Brick) : odd ? Facade.Classic : Facade.House;
+  else if (fam === 'brick') style = odd ? Facade.Classic : Facade.Brick;
+  else if (fam === 'pastel' && h <= 20) style = odd ? Facade.Classic : Facade.House;
+  else style = odd && h <= 20 ? Facade.House : Facade.Classic;
+
+  // Matériau renseigné dans OSM (OpenMapTiles le traduit en couleur) : la brique reste de la brique.
+  const material = hint?.colour?.toLowerCase();
+  if (material === '#bd8161' && (style === Facade.Classic || style === Facade.House)) style = Facade.Brick;
+  else if (material === '#5a81a0' && h > 20 && style === Facade.Office) style = Facade.Glass;
+
+  const walls = style === Facade.Glass ? GLASS_WALLS : style === Facade.Brick || style === Facade.Industrial ? BRICK :
+    style === Facade.Office ? MODERN : style === Facade.Church ? STONE : style === Facade.House && fam !== 'stone' ? PASTEL :
+    style === Facade.House ? [...STONE, ...PASTEL] : STONE;
+  // Couleur de l'îlot le plus souvent, avec de petites nuances d'un immeuble à l'autre.
+  let wall = new THREE.Color(pickOf(walls, r(2) < 0.6 ? blk(4) : r(3)))
+    .offsetHSL((r(4) - 0.5) * 0.025, (r(5) - 0.5) * 0.07, (r(6) - 0.5) * 0.06);
+  const given = hint?.colour;
+  if (given && /^#[0-9a-f]{6}$/i.test(given) && style !== Facade.Glass) {
+    // Couleur réelle d'OSM, adoucie pour rester dans la palette du jeu.
+    wall = new THREE.Color(given).lerp(wall, 0.4);
+  }
+  const roofHex = style === Facade.Church || (style === Facade.Classic && h > 11) ? SLATE :
+    style === Facade.Brick || style === Facade.House ? pickOf(TILES, blk(5)) : pickOf(FLAT, r(7));
+  const roof = new THREE.Color(roofHex).offsetHSL(0, 0, (r(8) - 0.5) * 0.06);
+
+  // Hauteurs d'étage proches dans un même îlot : les bandeaux se répondent d'un immeuble à l'autre.
+  const floor = style === Facade.Glass ? 3.6 : style === Facade.Office ? 3.8 : style === Facade.Church ? 7 :
+    style === Facade.Industrial ? 5 : 2.95 + blk(6) * 0.4 + (r(9) - 0.5) * 0.12;
+  const bay = style === Facade.Glass ? 2.2 : style === Facade.Office ? 6 : style === Facade.Church ? 4.6 :
+    style === Facade.Industrial ? 5.2 : 3.2 + blk(7) * 0.8 + (r(10) - 0.5) * 0.15;
+  // Commerces : là où la carte en signale, plus souvent en zone commerçante ; jamais sur une église ou un entrepôt.
+  const shopChance = style === Facade.Church || style === Facade.Industrial ? 0 :
+    BUSINESS.has(land) ? 0.7 : style === Facade.House ? 0.12 : style === Facade.Classic || style === Facade.Brick ? 0.4 : 0.3;
+  const shop = h > 4 && (hint?.shop ? style !== Facade.Church : r(11) < shopChance);
   return {
     style,
-    floor: style === 1 ? 3.6 : style === 3 ? 3.8 : 2.95 + r(8) * 0.45,
-    bay: style === 1 ? 2.2 : style === 3 ? 6 : 3.2 + r(9) * 0.9,
-    // Commerces au rez-de-chaussée (-1 = pas de commerce).
-    awning: h > 6 && r(10) < (style === 2 ? 0.45 : 0.8) ? Math.floor(r(11) * 4) : -1,
+    floor,
+    bay,
+    awning: shop ? Math.floor(r(12) * 4) : -1,
     wall,
     roof,
-    lit: 0.18 + r(12) * 0.3,
+    lit: style === Facade.Church ? 0.5 : 0.18 + r(13) * 0.3,
   };
 }
 
@@ -210,6 +281,20 @@ float bayer4(vec2 p) {
 const vec3 INK = vec3(.034,.051,.068);
 // 1 quand un motif répété est assez grand à l'écran pour être net, 0 quand il deviendrait plus fin qu'un pixel (il crénelerait).
 float aa(float coord) { return 1.0 - smoothstep(0.2, 0.45, fwidth(coord)); }
+// Mur de brique stylisé : rangs de 30 cm décalés, joints clairs ; le motif s'efface dès qu'il deviendrait plus fin qu'un pixel.
+vec3 brickWall(vec3 wall, float u, float y, float seed) {
+  float course = y / 0.3;
+  float row = floor(course);
+  float bu = u / 0.62 + 0.5 * mod(row, 2.0);
+  // Plus strict que aa() : un rang de brique doit couvrir plusieurs pixels, sinon le motif fourmillerait en marchant.
+  float fade = (1.0 - smoothstep(.1, .22, fwidth(course))) * (1.0 - smoothstep(.1, .22, fwidth(bu)));
+  float dH = min(fract(course), 1.0 - fract(course));
+  float dV = min(fract(bu), 1.0 - fract(bu));
+  float joint = max(1.0 - smoothstep(.05, .05 + fwidth(course) * 1.5, dH), 1.0 - smoothstep(.03, .03 + fwidth(bu) * 1.5, dV));
+  float tint = hash12(vec2(floor(bu), row) + seed);
+  vec3 c = wall * (1.0 + (tint - .5) * .16 * fade);
+  return mix(c, mix(wall, vec3(.86, .8, .72), .55), joint * fade * .7);
+}
 vec3 awningColor(float i) {
   if (i < 0.5) return vec3(0.94, 0.38, 0.5);
   if (i < 1.5) return vec3(1.0, 0.62, 0.35);
@@ -331,13 +416,60 @@ if (vA.w < 0.5) {
     col *= 1.0-.28*shade;
     winGlow += lit ? litCol * 0.55 * win : vec3(0.0);
     col = mix(col, wall * 0.8, box(f, vec2(-0.1, -0.02), vec2(1.1, 0.04), w));
-  } else {
+  } else if (style < 3.5) {
     // --- Bureaux : bandeaux de fenêtres horizontaux ---
     float win = box(f, vec2(-0.1, 0.3), vec2(1.1, 0.86), w);
     float mullion = 1.0 - box(vec2(fract(u / 1.5), 0.5), vec2(0.04, 0.0), vec2(0.96, 1.0), vec2(fwidth(u / 1.5)));
     vec3 glass = lit ? litCol : glassDark;
     col = mix(col, mix(glass, wall * 0.6, mullion), win);
     winGlow += lit ? litCol * 0.35 * win : vec3(0.0);
+  } else if (style < 4.5) {
+    // --- Brique : appareil décalé, linteaux et appuis en pierre claire ---
+    col = brickWall(wall, u, y, seed);
+    float win = box(f, vec2(0.31, 0.22), vec2(0.69, 0.8), w);
+    float reveal = box(f, vec2(0.29, 0.2), vec2(0.71, 0.81), w);
+    float lintel = box(f, vec2(0.26, 0.8), vec2(0.74, 0.9), w);
+    float sill = box(f, vec2(0.28, 0.16), vec2(0.72, 0.22), w);
+    vec3 glass = lit ? litCol : glassDark;
+    float crossbar = min(abs(f.x - .5), abs(f.y - .6));
+    glass *= .55 + .45 * smoothstep(.008, .02 + max(w.x, w.y), crossbar);
+    glass *= .7 + .3 * smoothstep(.0, .1, min(f.x - .31, .8 - f.y));
+    col = mix(col, wall * .5, reveal);
+    col = mix(col, glass, win);
+    col = mix(col, vec3(.87, .82, .72), max(lintel, sill));
+    winGlow += lit ? litCol * 0.55 * win : vec3(0.0);
+  } else if (style < 5.5) {
+    // --- Église : pierre de taille, hautes baies en plein cintre, vitraux ---
+    float course = y / 0.62;
+    col = wall * (1.0 - .06 * (1.0 - smoothstep(.0, .06 + fwidth(course), fract(course))) * aa(course));
+    vec2 m = (f - vec2(.5, 0.)) * vec2(bay, fh);
+    float px = max(fwidth(m.x), fwidth(m.y)) + .001;
+    float hw = min(.62, bay * .17), low = 1.5, spring = fh - 1.4 - hw;
+    float sd = m.y < spring ? max(abs(m.x) - hw, low - m.y) : length(m - vec2(0., spring)) - hw;
+    float win = 1.0 - smoothstep(-px, px, sd);
+    float surround = (1.0 - smoothstep(-px, px, sd - .2)) * (1.0 - win);
+    vec2 pane = floor(m * vec2(2.6, 1.8));
+    float hp = hash12(pane + seed);
+    vec3 stain = hp < .33 ? vec3(.12,.16,.38) : hp < .66 ? vec3(.36,.08,.12) : vec3(.42,.3,.08);
+    float lead = 1.0 - smoothstep(.0, .05 + px * 2.6, min(min(fract(m.x * 2.6), 1. - fract(m.x * 2.6)), min(fract(m.y * 1.8), 1. - fract(m.y * 1.8))));
+    stain = mix(glassDark, stain, .55 + .25 * fract(hp * 7.0));
+    stain = mix(stain, vec3(.05), lead * aa(m.x * 2.6) * .8);
+    col = mix(col, wall * 1.08, surround);
+    col = mix(col, stain, win);
+    winGlow += win * stain * (.25 + 2.5 * uNight) * .5;
+  } else {
+    // --- Entrepôt : brique et grandes verrières à petits carreaux ---
+    col = brickWall(wall, u, y, seed);
+    float win = box(f, vec2(0.12, 0.28), vec2(0.88, 0.86), w);
+    float frame = box(f, vec2(0.1, 0.25), vec2(0.9, 0.88), w);
+    vec2 g = vec2(u / 0.62, y / 0.55);
+    vec2 gd = min(fract(g), 1.0 - fract(g));
+    float bars = (1.0 - smoothstep(.04, .08 + fwidth(g.x), gd.x)) * aa(g.x) + (1.0 - smoothstep(.04, .08 + fwidth(g.y), gd.y)) * aa(g.y);
+    vec3 glass = lit ? litCol : mix(glassDark, vec3(.36, .44, .43), .4);
+    glass = mix(glass, vec3(.13, .15, .16), clamp(bars, 0., 1.) * .8);
+    col = mix(col, vec3(.16, .18, .19), frame);
+    col = mix(col, glass, win);
+    winGlow += lit ? litCol * 0.4 * win : vec3(0.0);
   }
   // Relief architectural en espace facade, filtre suivant la taille du pixel.
   float lintel = 1.0 - smoothstep(.0,.105+w.y,1.0-f.y);
