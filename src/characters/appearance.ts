@@ -3,11 +3,13 @@
  * Ces réglages pilotent aujourd'hui le personnage provisoire, et demain
  * le corps de base détaillé (réglages de visage / corps du modèle GLB).
  */
-export type HairStyle = 'rase' | 'court' | 'boucles' | 'afro' | 'queue' | 'long';
+export type HairStyle = 'rase' | 'degrade' | 'court' | 'boucles' | 'afro' | 'tresses' | 'chignon' | 'queue' | 'long';
 export type Beard = 'aucune' | 'legere' | 'pleine';
+export type Expression = 'neutre' | 'souriant' | 'determine' | 'surpris';
 /** Haut : débardeur, t-shirt, sweat à manches longues (« chemise » = ancien nom du t-shirt). */
-export type Outfit = 'debardeur' | 'tshirt' | 'sweat' | 'chemise';
-export type Bottom = 'pantalon' | 'short';
+export type Outfit = 'debardeur' | 'tshirt' | 'sweat' | 'capuche' | 'veste' | 'chemise';
+export type Bottom = 'pantalon' | 'jean' | 'jogging' | 'short';
+export type ShoeStyle = 'basket' | 'montante' | 'running';
 
 export type Appearance = {
   name: string;
@@ -24,6 +26,8 @@ export type Appearance = {
   hips: number;
   /** Taille en mètres */
   height: number;
+  /** Proportions cartoon : 0 = naturelles, 1 = tête et mains plus grandes, silhouette de héros. */
+  hero: number;
   outfit: Outfit;
   bottom: Bottom;
   /** Forme du visage, 0..1 chacun (rond ↔ carré, mâchoire fine ↔ large, nez fin ↔ large, sourire). */
@@ -31,11 +35,15 @@ export type Appearance = {
   jaw: number;
   nose: number;
   smile: number;
+  /** Couleur des yeux et expression habituelle du visage. */
+  eyeColor: string;
+  expression: Expression;
   jacket: boolean;
   jacketColor: string;
   topColor: string;
   pantsColor: string;
   shoesColor: string;
+  shoeStyle: ShoeStyle;
 };
 
 export const SKIN_TONES = ['#f3d2bf', '#e8b896', '#d99a6c', '#c98558', '#a5673f', '#7d4a2c', '#5a3420'];
@@ -44,9 +52,12 @@ export const CLOTH_COLORS = ['#1fb5a8', '#fff4ea', '#2d2a5a', '#ff8a3d', '#f58fb
 
 export const HAIR_STYLES: { id: HairStyle; label: string }[] = [
   { id: 'rase', label: 'Rasé' },
+  { id: 'degrade', label: 'Dégradé' },
   { id: 'court', label: 'Court' },
   { id: 'boucles', label: 'Bouclé' },
   { id: 'afro', label: 'Afro' },
+  { id: 'tresses', label: 'Tresses' },
+  { id: 'chignon', label: 'Chignon' },
   { id: 'queue', label: 'Queue' },
   { id: 'long', label: 'Long' },
 ];
@@ -54,10 +65,26 @@ export const OUTFITS: { id: Outfit; label: string }[] = [
   { id: 'debardeur', label: 'Débardeur' },
   { id: 'tshirt', label: 'T-shirt' },
   { id: 'sweat', label: 'Sweat' },
+  { id: 'capuche', label: 'Sweat à capuche' },
+  { id: 'veste', label: 'Veste ouverte' },
 ];
 export const BOTTOMS: { id: Bottom; label: string }[] = [
   { id: 'pantalon', label: 'Pantalon' },
+  { id: 'jean', label: 'Jean' },
+  { id: 'jogging', label: 'Jogging' },
   { id: 'short', label: 'Short' },
+];
+export const SHOE_STYLES: { id: ShoeStyle; label: string }[] = [
+  { id: 'basket', label: 'Basses' },
+  { id: 'montante', label: 'Montantes' },
+  { id: 'running', label: 'Running' },
+];
+export const EYE_COLORS = ['#5a3b22', '#8a5a2b', '#3d7a4a', '#3a78b8', '#6fb6d9', '#7a4fc2', '#2b2b2b'];
+export const EXPRESSIONS: { id: Expression; label: string }[] = [
+  { id: 'souriant', label: 'Souriant' },
+  { id: 'neutre', label: 'Calme' },
+  { id: 'determine', label: 'Déterminé' },
+  { id: 'surpris', label: 'Surpris' },
 ];
 export const BEARDS: { id: Beard; label: string }[] = [
   { id: 'aucune', label: 'Aucune' },
@@ -82,11 +109,15 @@ export const DEFAULT_APPEARANCE: Appearance = {
   jaw: 0.5,
   nose: 0.3,
   smile: 0.2,
+  hero: 0.6,
+  eyeColor: '#5a3b22',
+  expression: 'souriant',
   jacket: true,
   jacketColor: '#1fb5a8',
   topColor: '#fff4ea',
   pantsColor: '#2d2a5a',
   shoesColor: '#ff8a3d',
+  shoeStyle: 'basket',
 };
 
 const KEY = 'irl.appearance.v1';
@@ -121,15 +152,19 @@ export function randomAppearance(name = ''): Appearance {
     hips: Math.random() * 2 - 1,
     height: 1.6 + Math.random() * 0.32,
     outfit: pick(OUTFITS).id,
-    bottom: Math.random() < 0.75 ? 'pantalon' : 'short',
+    bottom: pick(BOTTOMS).id,
     face: Math.random(),
     jaw: Math.random(),
     nose: Math.random(),
     smile: Math.random() * 0.6,
+    hero: 0.3 + Math.random() * 0.6,
+    eyeColor: pick(EYE_COLORS),
+    expression: pick(EXPRESSIONS).id,
     jacket: Math.random() > 0.3,
     jacketColor: pick(CLOTH_COLORS),
     topColor: pick(CLOTH_COLORS),
     pantsColor: pick(CLOTH_COLORS),
     shoesColor: pick(CLOTH_COLORS),
+    shoeStyle: pick(SHOE_STYLES).id,
   };
 }

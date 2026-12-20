@@ -34,7 +34,13 @@ const TAU = Math.PI * 2;
 
 export type Vec3 = { x: number; y: number; z: number };
 export type LegPose = { ankle: Vec3; /** pointe vers le bas > 0 */ pitch: number; /** rotation du pied (rad) */ yaw: number };
-export type ArmPose = { /** vers l'avant > 0 */ pitch: number; /** écartement > 0 */ roll: number; elbow: number };
+export type ArmPose = {
+  /** vers l'avant > 0 */ pitch: number;
+  /** écartement > 0 */ roll: number;
+  elbow: number;
+  /** Plan de pliure du coude tourné autour du bras (0 = vers l'avant ; ±π/2 = vers le haut), pour les gestes. */
+  twist?: number;
+};
 export type GaitPose = {
   hipX: number;
   hipY: number;
