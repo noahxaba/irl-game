@@ -51,7 +51,7 @@ export function transact(s:Save,a:Action,area:District,index:number,p:LngLat):st
       if(!look||s.owned.includes(a.id))throw Error('Tenue indisponible');
       if(s.cash<look.price)throw Error('Espèces insuffisantes');
       s.cash-=look.price;s.owned.push(a.id);
-      message=look.name+' · −'+look.price+' €';break;
+      message=look.name+' · −$'+look.price;break;
     }
     case 'buy':{
       const item=items[a.id];
@@ -59,18 +59,18 @@ export function transact(s:Save,a:Action,area:District,index:number,p:LngLat):st
       if(a.id===2&&s.bag[2])throw Error('Sac déjà équipé');
       if(s.cash<item.price)throw Error('Espèces insuffisantes');
       s.cash-=item.price;s.bag[a.id]++;
-      message=item.name+' · −'+item.price+' €';break;
+      message=item.name+' · −$'+item.price;break;
     }
     case 'use':{
       if(!s.bag[a.id]||a.id===2||s.boost)throw Error('Bonus indisponible');
       s.bag[a.id]--;s.boost=items[a.id].bonus;
-      message='Prochaine livraison · +'+s.boost+' €';break;
+      message='Prochaine livraison · +$'+s.boost;break;
     }
     case 'bank':{
       const n=a.deposit;
       if(site.shop!==3||!Number.isSafeInteger(n)||!n||n>s.cash||-n>s.bank)throw Error('Solde insuffisant');
       s.cash-=n;s.bank+=n;
-      message=(n>0?'Dépôt':'Retrait')+' · '+Math.abs(n)+' €';break;
+      message=(n>0?'Dépôt':'Retrait')+' · $'+Math.abs(n);break;
     }
     case 'take':{
       if(site.shop!==1||s.job)throw Error('Contrat indisponible');
@@ -86,7 +86,7 @@ export function transact(s:Save,a:Action,area:District,index:number,p:LngLat):st
       if(!s.job||distanceMeters(s.job,site)>1||distanceMeters(p,s.job)>range)throw Error('Livraison impossible');
       const pay=payout(s);
       s.cash+=pay;s.jobs++;s.job=null;s.boost=0;
-      message='Livraison · +'+pay+' €';break;
+      message='Livraison · +$'+pay;break;
     }
   }
   s.log=[message,...s.log].slice(0,12);
