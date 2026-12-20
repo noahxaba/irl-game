@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { toonRamp } from '../characters/rig';
 
 /**
  * Immeubles 3D dessinés par le jeu. Tout le détail (fenêtres, balcons, volets, vitrines, stores, contours encrés)
@@ -18,7 +17,7 @@ export type Footprint = {
   seed: number;
 };
 
-const WALLS = ['#e7d5b8','#d1be9e','#b78169','#ded6c9','#bdad93','#f4e3c9','#d9af92','#a9b5b7','#e8c19c','#c89b73','#d7cdb8'];
+const WALLS = ['#e9e3d6','#d7d2c8','#c88469','#d2dbdc','#c7b9a5','#f1e7d2','#dfb5a2','#96b4b5','#e2c7af','#d0aa81','#c8c8bc'];
 const GLASS_WALLS = ['#739097','#859eac','#647d91','#91adb1'];
 const ROOFS = ['#667787','#707d85','#a36044','#526573','#996652'];
 const SLATE = '#505e72';
@@ -206,7 +205,7 @@ float bayer4(vec2 p) {
   float m[16] = float[16](0.0, 8.0, 2.0, 10.0, 12.0, 4.0, 14.0, 6.0, 3.0, 11.0, 1.0, 9.0, 15.0, 7.0, 13.0, 5.0);
   return m[i] / 16.0;
 }
-const vec3 INK = vec3(0.165, 0.086, 0.25);
+const vec3 INK = vec3(.034,.051,.068);
 // 1 quand un motif répété est assez grand à l'écran pour être net, 0 quand il deviendrait plus fin qu'un pixel (il crénelerait).
 float aa(float coord) { return 1.0 - smoothstep(0.2, 0.45, fwidth(coord)); }
 vec3 awningColor(float i) {
@@ -244,7 +243,10 @@ if (vA.w < 0.5) {
   bool mansard = style < 0.5 && top - base > 11.0 && y > top - fh * 0.95;
   float hi = hash12(id + floor(seed + .5) * 1.37);
   bool lit = hi < litRate * .32;
-  vec3 glassDark = mix(vec3(0.16, 0.26, 0.32), vec3(0.51, 0.65, 0.72), clamp((y - base) / max(top - base, 1.0), 0.0, 1.0));
+  vec3 glassDark = mix(vec3(.022,.058,.094), vec3(.24,.45,.60), clamp((y - base) / max(top - base, 1.0), 0.0, 1.0));
+  // Variations stables par baie, ciel plus clair vers le haut du vitrage.
+  glassDark *= .78 + .32 * hi;
+  glassDark += vec3(.065,.098,.13) * smoothstep(.28,.83,f.y) * detail;
   vec3 litCol = mix(vec3(1.0, 0.8, 0.5), vec3(1.0, 0.92, 0.72), fract(hi * 13.0));
   vec3 avg = mix(wall, glassDark, 0.35);
 
@@ -253,7 +255,7 @@ if (vA.w < 0.5) {
     float shop = box(f, vec2(0.07, 0.06), vec2(0.93, 0.6), w);
     float door = step(0.82, fract(hi * 7.0));
     // Vitrages en retrait, montants, reflets obliques et éclairage intérieur.
-    vec3 shopCol = mix(vec3(.045,.085,.11),vec3(.29,.42,.46),f.y);
+    vec3 shopCol = mix(vec3(.014,.028,.042),vec3(.18,.32,.41),f.y);
     float sheen=1.0-smoothstep(.04,.16,abs(f.x-.23-f.y*.52));
     shopCol += vec3(.16,.19,.19)*sheen*detail;
     shopCol=mix(shopCol,litCol*.78,step(.55,hi)*(1.0-door)*.65);
@@ -284,7 +286,7 @@ if (vA.w < 0.5) {
     glass *= .52 + .48*smoothstep(.009,.021+max(w.x,w.y),crossbar);
     glass *= .68 + .32*smoothstep(.0,.13,min(f.x-.3,.86-f.y));
     float refl = (1.0 - smoothstep(0.04, 0.12, abs(f.x - 0.3 - (1.0 - f.y) * 0.5))) * (lit ? 0.0 : 0.3) * detail;
-    col = mix(col, mix(glass, vec3(1.0, 0.8, 0.9), refl), win);
+    col = mix(col, mix(glass, vec3(.62,.83,.97), refl*.55), win);
     winGlow += lit ? litCol * 0.55 * win : vec3(0.0);
     float balcony = (abs(id.y - 1.0) < 0.5 || abs(id.y - 4.0) < 0.5) ? 1.0 : 0.0;
     float rail = box(f, vec2(-0.1, 0.18), vec2(1.1, 0.34), w) * balcony;
@@ -306,7 +308,7 @@ if (vA.w < 0.5) {
     // --- Maison colorée : petites fenêtres à volets ---
     float win = box(f, vec2(0.35, 0.24), vec2(0.65, 0.8), w);
     float shutters = box(f, vec2(0.22, 0.24), vec2(0.35, 0.8), w) + box(f, vec2(0.65, 0.24), vec2(0.78, 0.8), w);
-    vec3 shutterCol = mix(vec3(0.36, 0.23, 0.5), vec3(0.95, 0.55, 0.45), step(0.5, fract(seed * 0.173)));
+    vec3 shutterCol = mix(vec3(.046,.16,.17), vec3(.36,.14,.08), step(0.5, fract(seed * 0.173)));
     shutterCol *= 0.94 + 0.06 * mix(0.0, smoothstep(0.35, 0.65, fract(y * 7.0)) * 2.0 - 1.0, aa(y * 7.0));
     col = mix(col, shutterCol, shutters);
     col = mix(col, lit ? litCol : glassDark, win);
@@ -320,17 +322,29 @@ if (vA.w < 0.5) {
     col = mix(col, mix(glass, wall * 0.6, mullion), win);
     winGlow += lit ? litCol * 0.35 * win : vec3(0.0);
   }
+  // Relief architectural en espace facade, filtre suivant la taille du pixel.
+  float lintel = 1.0 - smoothstep(.0,.105+w.y,1.0-f.y);
+  float cornice = 1.0 - smoothstep(.0,.035+w.y,f.y);
+  col *= 1.0 + detail * (.09 * cornice - .21 * lintel);
+  if(groundZone && awn>=0.0){
+    float below = smoothstep(.30,.60,f.y) * (1.0-smoothstep(.57,.61,f.y));
+    col *= 1.0-.36*below;
+  }
   col = mix(avg, col, detail);
   winGlow *= detail;
   // Ombre douce au pied des murs.
-  col *= mix(0.72, 1.0, smoothstep(0.0, 3.0, y - base));
+  col *= mix(0.56, 1.0, smoothstep(0.0, 1.95, y - base));
   // Contours encrés : arêtes verticales et haut des murs, épaisseur constante à l'écran.
   float dt = min(t, len - t);
   float inkV = 1.0 - smoothstep(0.0, max(0.001, fwidth(dt) * 1.35), dt);
   float dTop = top - y;
   float inkT = 1.0 - smoothstep(0.0, max(0.001, fwidth(dTop) * 1.5), dTop);
-  col = mix(col, INK, max(inkV, inkT) * mix(.2,.8,detail));
+  col = mix(col, INK, max(inkV, inkT) * mix(.03,.24,detail));
   diffuseColor.rgb = col;
+  // Voile atmospherique uniquement au loin, en metres autour du joueur.
+  float distanceFade = smoothstep(65.,360.,length(vPos.xz-uPlayer));
+  diffuseColor.rgb *= 1.0 - .34*distanceFade;
+  winGlow += vec3(.14,.20,.25)*distanceFade;
 } else if(vA.w > 1.5) {
   if(vA.w > 3.5){
     float rail=vA.x*4.4;
@@ -352,8 +366,8 @@ if (vA.w < 0.5) {
 }
 `;
 
-export function buildingMaterial(): THREE.MeshToonMaterial {
-  const m = new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: toonRamp(), side: THREE.DoubleSide });
+export function buildingMaterial(): THREE.MeshLambertMaterial {
+  const m = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
   m.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, buildingView);
     shader.vertexShader = shader.vertexShader

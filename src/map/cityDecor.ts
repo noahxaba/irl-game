@@ -5,7 +5,6 @@ import type { CustomLayerInterface, Map as MlMap } from 'maplibre-gl';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { distanceMeters, type LngLat } from '../core/geo';
-import { outlineMaterial, toonRamp } from '../characters/rig';
 import { buildingView, buildingGeometry, buildingMaterial, type Footprint } from './buildings';
 
 /**
@@ -82,36 +81,35 @@ function rand(seed: number): number {
   return s - Math.floor(s);
 }
 
-function toon(color: number): THREE.MeshToonMaterial {
-  return new THREE.MeshToonMaterial({ color, gradientMap: RAMP });
-}
-const RAMP = toonRamp();
+const matte = (color:number) => new THREE.MeshLambertMaterial({color});
 
 /** Un type d'objet = plusieurs pièces qui partagent les mêmes positions d'instances (et, en option, une teinte par instance). */
 class Kind {
   readonly group = new THREE.Group();
   private readonly meshes: Array<{ mesh: THREE.InstancedMesh; tint: boolean }> = [];
   count = 0;
-  constructor(parts: Array<{ geo: THREE.BufferGeometry; mat: THREE.Material; outline?: number; tint?: boolean }>, readonly max: number) {
+  constructor(parts: Array<{ geo: THREE.BufferGeometry; mat: THREE.Material; tint?: boolean }>, readonly max: number) {
     for (const p of parts) {
       const m = new THREE.InstancedMesh(p.geo, p.mat, max);
       m.frustumCulled = false;
       m.count = 0;
       this.meshes.push({ mesh: m, tint: !!p.tint });
       this.group.add(m);
-      if (p.outline) {
-        const o = new THREE.InstancedMesh(p.geo, outlineMaterial(p.outline), max);
-        o.frustumCulled = false;
-        o.count = 0;
-        this.meshes.push({ mesh: o, tint: false });
-        this.group.add(o);
-      }
+
     }
   }
   private matrices: THREE.Matrix4[] = [];
   private hidden = new Set<number>();
+  private lastX = NaN;
+  private lastZ = NaN;
+  private lastFx = NaN;
+  private lastFz = NaN;
+  private lastReach = NaN;
   // Garder les matrices initiales pour restituer la végétation après la rotation.
   clearView(px:number,pz:number,fx:number,fz:number,reach:number):void {
+    if(!reach && !this.hidden.size)return;
+    if(px===this.lastX && pz===this.lastZ && fx===this.lastFx && fz===this.lastFz && reach===this.lastReach)return;
+    this.lastX=px; this.lastZ=pz; this.lastFx=fx; this.lastFz=fz; this.lastReach=reach;
     for(let i=0;i<this.count;i++){
       const m=this.matrices[i];
       const dx=m.elements[12]-px, dz=m.elements[14]-pz;
@@ -129,6 +127,7 @@ class Kind {
   set(items: Array<{ m: THREE.Matrix4; c?: THREE.Color }>): void {
     this.matrices=items.map(item=>item.m);
     this.hidden.clear();
+    this.lastX=NaN;
     this.count = Math.min(items.length, this.max);
     for (const { mesh, tint } of this.meshes) {
       for (let i = 0; i < this.count; i++) {
@@ -143,7 +142,7 @@ class Kind {
 }
 const WHITE = new THREE.Color(1, 1, 1);
 
-const flat = (c: number) => Object.assign(toon(c), { flatShading: true });
+const flat = (c: number) => Object.assign(matte(c), { flatShading: true });
 
 // Branches fourchues et bouquets de feuilles. Une géométrie partagée par espèce.
 function roundTreeKind(): Kind {
@@ -210,7 +209,7 @@ function pineKind(): Kind {
     new THREE.ConeGeometry(1.2, 2.4, 7).translate(0, 6.3, 0),
   ])!;
   return new Kind([
-    { geo: trunk, mat: toon(0x624938) },
+    { geo: trunk, mat: matte(0x624938) },
     { geo: crown, mat: new THREE.MeshLambertMaterial({color:0xffffff}), tint: true },
   ], 900);
 }
@@ -224,7 +223,7 @@ function poplarKind(): Kind {
     new THREE.IcosahedronGeometry(.98,0).scale(1,1.9,1).translate(-.14,7.36,0),
   ])!;
   return new Kind([
-    { geo: trunk, mat: toon(0x624938) },
+    { geo: trunk, mat: matte(0x624938) },
     { geo: crown, mat: new THREE.MeshLambertMaterial({color:0xffffff}), tint: true },
   ], 900);
 }
@@ -236,7 +235,7 @@ function bushKind(): Kind {
     new THREE.IcosahedronGeometry(0.7, 0).translate(0.8, 0.5, 0.2),
     new THREE.IcosahedronGeometry(0.6, 0).translate(-0.7, 0.45, -0.3),
   ])!;
-  return new Kind([{ geo, mat: flat(0xffffff), outline: 0.05, tint: true }], 2500);
+  return new Kind([{ geo, mat: flat(0xffffff), tint: true }], 2500);
 }
 
 function lampKind(): Kind {
@@ -248,7 +247,7 @@ function lampKind(): Kind {
   ])!;
   const light = new THREE.BoxGeometry(0.4, 0.06, 0.26).translate(0, 5.74, 1.2);
   return new Kind([
-    { geo: pole, mat: toon(0x37434e), outline: 0.035 },
+    { geo: pole, mat: matte(0x37434e) },
     { geo: light, mat: new THREE.MeshBasicMaterial({ color: 0xffe2a8 }) },
   ], MAX_LAMPS);
 }
@@ -256,19 +255,19 @@ function lampKind(): Kind {
 /** Bandes blanches : pointillés centraux et passages piétons, à taille réelle. */
 function stripeKind(): Kind {
   const geo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2).translate(0, 0.03, 0);
-  return new Kind([{ geo, mat: new THREE.MeshBasicMaterial({ color: 0xfffaf2, side: THREE.DoubleSide }) }], 9000);
+  return new Kind([{ geo, mat: new THREE.MeshBasicMaterial({ color: 0xe0dcc9, side: THREE.DoubleSide }) }], 9000);
 }
 
 /** Objets sur les toits : blocs de climatisation, cheminées, édicules. */
 function roofPropKind(): Kind {
   const geo = new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0);
-  return new Kind([{ geo, mat: toon(0xffffff), outline: 0.03, tint: true }], 3000);
+  return new Kind([{ geo, mat: matte(0xffffff), tint: true }], 3000);
 }
 
-const LEAVES = ['#628954','#a4b958','#517a4f','#92aa52','#7b9d46','#c89241'].map((c) => new THREE.Color(c));
+const LEAVES = ['#4e8256','#8da74d','#3b6b4d','#79974a','#64853b','#ad823c'].map((c) => new THREE.Color(c));
 const PINES = ['#326458','#3d7360','#2f544c'].map((c) => new THREE.Color(c));
 const BUSHES = ['#71964f','#618553','#567d52','#7b9b5b'].map((c) => new THREE.Color(c));
-const ROOF_PROPS = ['#e9d6e6', '#bfa6c9', '#8d6f9e', '#d7b9c4'].map((c) => new THREE.Color(c));
+const ROOF_PROPS = ['#d5d4ce', '#a8b3b7', '#596977', '#bcae9c'].map((c) => new THREE.Color(c));
 
 /** Tuile z14 (celle des données) qui contient un point. */
 function tileBounds(lng: number, lat: number): [number, number, number, number] {
@@ -349,6 +348,11 @@ export class CityDecorLayer implements CustomLayerInterface {
       .flatMap(k=>this.groundTiles.get(k)!);
   }
   private lastBuild = 0;
+  private readonly worldMatrix=new THREE.Matrix4();
+  private readonly projectedHead=new THREE.Vector3();
+  private originX=0;
+  private originY=0;
+  private unitScale=1;
   lastBuildings: Array<{ x: number; z: number; seed: number }> = [];
 
   constructor(start: LngLat) {
@@ -356,8 +360,8 @@ export class CityDecorLayer implements CustomLayerInterface {
     this.buildingMesh.frustumCulled = false;
     for (const k of [this.trees, this.pines, this.poplars, this.bushes, this.lamps, this.seats, this.stripes, this.roofProps]) this.scene.add(k.group);
     this.scene.add(this.ground.mesh, this.buildingMesh);
-    this.scene.add(new THREE.HemisphereLight(0xfff6df, 0x7787a0, 1.6));
-    const sun = new THREE.DirectionalLight(0xffe6bc, 2.2);
+    this.scene.add(new THREE.HemisphereLight(0xd3e7ff, 0x9caec0, 1.85));
+    const sun = new THREE.DirectionalLight(0xffe1b5, 2.8);
     sun.position.set(-40, 60, 30);
     this.scene.add(sun);
   }
@@ -659,6 +663,10 @@ export class CityDecorLayer implements CustomLayerInterface {
       const e=tree.m.elements;
       this.ground.shade(e[12],e[14],e[5]*3.1);
     }
+    for(const lamp of out.lamp){
+      const e=lamp.m.elements;
+      this.ground.lampShadow(e[12],e[14],e[5],e[8],e[10]);
+    }
     for(const seat of seats)this.ground.shade(seat.x,seat.z,1.65);
     // Les données de transport déjà visibles survivent aux changements de cadrage.
     const coverage=new Path2D();
@@ -680,6 +688,12 @@ export class CityDecorLayer implements CustomLayerInterface {
     this.stripes.set(out.stripe);
     this.roofProps.set(out.prop);
     this.origin = o;
+    this.originX=om.x;
+    this.originY=om.y;
+    this.unitScale=unit;
+    this.worldMatrix.makeTranslation(om.x,om.y,om.z)
+      .scale(new THREE.Vector3(unit,-unit,unit))
+      .multiply(new THREE.Matrix4().makeRotationX(Math.PI/2));
   }
 
   render(_gl: WebGLRenderingContext | WebGL2RenderingContext, options: maplibregl.CustomRenderMethodInput): void {
@@ -690,21 +704,15 @@ export class CityDecorLayer implements CustomLayerInterface {
       this.rebuild();
     }
     if (!this.origin) return;
-    const merc = maplibregl.MercatorCoordinate.fromLngLat([this.origin.lng, this.origin.lat], 0);
-    const s = merc.meterInMercatorCoordinateUnits();
-    const world = new THREE.Matrix4()
-      .makeTranslation(merc.x, merc.y, merc.z)
-      .scale(new THREE.Vector3(s, -s, s))
-      .multiply(new THREE.Matrix4().makeRotationX(Math.PI / 2));
-    const m = new THREE.Matrix4().fromArray(options.defaultProjectionData.mainMatrix as unknown as number[]);
-    this.camera.projectionMatrix = m.multiply(world);
+    this.camera.projectionMatrix.fromArray(options.defaultProjectionData.mainMatrix as unknown as number[])
+      .multiply(this.worldMatrix);
 
     const pos = maplibregl.MercatorCoordinate.fromLngLat([this.center.lng,this.center.lat],0);
-    const px=(pos.x-merc.x)/s, pz=(pos.y-merc.y)/s;
+    const px=(pos.x-this.originX)/this.unitScale, pz=(pos.y-this.originY)/this.unitScale;
     const angle=this.bearing*Math.PI/180;
     const fx=Math.sin(angle), fz=-Math.cos(angle);
     const pitch=this.map.getPitch();
-    const screen=new THREE.Vector3(px,1.65,pz).applyMatrix4(this.camera.projectionMatrix);
+    const screen=this.projectedHead.set(px,1.65,pz).applyMatrix4(this.camera.projectionMatrix);
     const w=_gl.drawingBufferWidth, h=_gl.drawingBufferHeight;
     buildingView.uPlayer.value.set(px,pz);
     buildingView.uForward.value.set(fx,fz);

@@ -20,12 +20,22 @@ function materials() {
   let seed=812;
   const random=()=> (seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296;
   const stone=Array.from({length:128},()=>34*(random()-.5));
+  // Noise at two physical scales. Wrap the lattice at the texture boundary.
+  const cells=Array.from({length:256},()=>random());
+  const sample=(x:number,y:number)=>cells[(x&15)+16*(y&15)];
+  const smooth=(t:number)=>t*t*(3-2*t);
+  function wear(u:number,v:number){
+    const i=Math.floor(u),j=Math.floor(v),a=smooth(u-i),b=smooth(v-j);
+    return (1-b)*((1-a)*sample(i,j)+a*sample(i+1,j))+
+      b*((1-a)*sample(i,j+1)+a*sample(i+1,j+1));
+  }
   for(let y=0;y<size;y++) for(let x=0;x<size;x++){
     const row=y>>5, u=(x+32*(row%2))%size;
     const seam=Math.min(u%64,y%32);
     const k=4*(y*size+x);
     data[k]=Math.round(128+118*(random()+random()-1));
     data[k+1]=Math.round(128+stone[row*8+(u>>6)]+(seam===0?-108:seam===1?-42:seam===2?55:0));
+    data[k+2]=Math.round(255*(.72*wear(x/32,y/32)+.28*wear(x/8,y/8)));
     data[k+3]=255;
   }
   const tex=new THREE.DataTexture(data,size,size);
@@ -46,6 +56,8 @@ export class GroundDetail {
   private ways=new Map<number,Path2D>();
   private plazas=new Path2D();
   private shadows=new Path2D();
+  private feet=new Path2D();
+  private poles=new Path2D();
   private paths=new Map<number,Path2D>();
   private shades:number[][]=[];
   readonly mesh:THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>;
@@ -81,12 +93,15 @@ export class GroundDetail {
                        *smoothstep(.002,.035,surface.r-surface.g);
           float asphalt=smoothstep(.012,.045,surface.b-surface.r)
                        *(1.-smoothstep(.12,.22,surface.b-surface.r));
-          float joint=texture2D(grainMap,uvWorld).g-.5;
+          vec3 mineral=texture2D(grainMap,uvWorld).rgb-.5;
+          float joint=mineral.g;
           float fine=texture2D(grainMap,uvWorld*2.0).r-.5;
           float coarse=texture2D(grainMap,uvWorld*.5).r-.5;
           float grain=.19*fine+.095*coarse;
           // Filtrage continu par les mipmaps, sans seuil de zoom.
-          float detail=grain*(.23+.62*asphalt)+joint*.31*pavement;
+          float detail=grain*(.30+.58*asphalt)+joint*.26*pavement;
+          detail+=mineral.b*(.087*asphalt+.031*pavement);
+          detail+=mineral.r*.07*asphalt;
           vec2 edge=min(ground,1.0-ground);
           float fade=smoothstep(.0,.10,min(edge.x,edge.y));
           gl_FragColor=vec4(surface+vec3(detail),fade*atlas.a);
@@ -104,7 +119,7 @@ export class GroundDetail {
     const width=SPAN/scale, pixels=SIZE/width;
     this.paths.clear();
     this.ctx.resetTransform();
-    this.ctx.fillStyle='#d7cbb2';
+    this.ctx.fillStyle='#e1d1b6';
     this.ctx.fillRect(0,0,SIZE,SIZE);
     this.mesh.position.set(dx,0,dz);
     this.mesh.scale.set(width,1,width);
@@ -113,6 +128,8 @@ export class GroundDetail {
     this.ways.clear();
     this.plazas=new Path2D();
     this.shadows=new Path2D();
+    this.feet=new Path2D();
+    this.poles=new Path2D();
   }
   terrain(rings:Pt[][],color:string){
     const path=new Path2D();
@@ -155,10 +172,19 @@ export class GroundDetail {
       if(Math.min(Math.abs(x),Math.abs(u))>limit || Math.min(Math.abs(z),Math.abs(v))>limit)continue;
       // Toutes les faces ont la même orientation pour que leur union ne s'annule pas.
       if((u-x)*dz-(v-z)*dx<0){[x,u]=[u,x];[z,v]=[v,z];}
+      this.feet.moveTo(x,z);this.feet.lineTo(u,v);
       this.shadows.moveTo(x,z); this.shadows.lineTo(u,v);
       this.shadows.lineTo(u+dx,v+dz); this.shadows.lineTo(x+dx,z+dz);
       this.shadows.closePath();
     }
+  }
+  // Six-metre posts project along the same (-40,60,30) sun as the buildings.
+  lampShadow(x:number,z:number,scale:number,ax:number,az:number){
+    if(Math.max(Math.abs(x),Math.abs(z))>this.mesh.scale.x*.5+9)return;
+    const a=x+4*scale, b=z-3*scale;
+    this.poles.moveTo(x,z);
+    this.poles.lineTo(a,b);
+    this.poles.lineTo(a+1.3*ax,b+1.3*az);
   }
   shade(x:number,z:number,r:number){
     const limit=this.mesh.scale.x*.51;
@@ -167,7 +193,7 @@ export class GroundDetail {
   finish(coverage:Path2D|null){
     const c=this.ctx;
     c.lineJoin=c.lineCap='round';
-    c.fillStyle=c.strokeStyle='#cebea6';
+    c.fillStyle=c.strokeStyle='#dbc6a9';
     c.fill(this.plazas);
     for(const [width,path] of this.paths){
       c.lineWidth=width;
@@ -175,25 +201,28 @@ export class GroundDetail {
     }
     // Une passe par matériau pour unir les carrefours avant de peindre le bitume.
     const roads=[...this.ways].sort(([a],[b])=>a-b);
-    for(const [color,extra] of [['#c9c4b8',5],['#898781',.8],['#58606a',0]] as const){
+    for(const [color,extra] of [['#d7c9b3',5],['#f5e2c2',1.05],['#756e65',.56],['#545f6a',0]] as const){
       for(const [half,path] of roads){
-        c.strokeStyle=extra===0 && half>=5?'#495560':color;
+        c.strokeStyle=extra===0 && half>=5?'#465564':color;
         c.lineWidth=2*half+extra;
         c.stroke(path);
       }
     }
     c.save();
-    c.fillStyle='#19243938';
+    c.strokeStyle='#1b273817';c.lineWidth=1.6;c.stroke(this.feet);
+    c.strokeStyle='#16263849';c.lineWidth=.48;c.stroke(this.feet);
+    c.strokeStyle='#18273c74';c.lineWidth=.21;c.stroke(this.poles);
+    c.fillStyle='#142d505c';
     c.fill(this.shadows);
     for(const [x,z,r] of this.shades){
-      const a=x+r*.55,b=z-r*.35;
+      const a=x+r*.86,b=z-r*.645;
       const gradient=c.createRadialGradient(a,b,0,a,b,r);
-      gradient.addColorStop(0,'#19243946');
-      gradient.addColorStop(.58,'#1924392e');
+      gradient.addColorStop(0,'#11243e75');
+      gradient.addColorStop(.58,'#14294550');
       gradient.addColorStop(1,'#19243900');
       c.fillStyle=gradient;
       c.fillRect(a-r,b-r,2*r,2*r);
-      c.fillStyle='#19243932';
+      c.fillStyle='#16233865';
       c.beginPath();c.arc(x,z,.49,0,Math.PI*2);c.fill();
     }
     c.restore();
