@@ -47,6 +47,8 @@ export type GaitPose = {
   headYaw: number;
   /** -1..1, cycle de respiration */
   breath: number;
+  /** 0 = main ouverte, 1 = poing souple (course) */
+  fist: number;
   legs: [LegPose, LegPose];
   arms: [ArmPose, ArmPose];
 };
@@ -253,6 +255,7 @@ export class Gait {
       headPitch: -spinePitch * 0.7,
       headYaw: -(spineYaw + pelvisYaw) * 0.8 + this.look,
       breath,
+      fist: run * gaitW,
       legs: this.legs.map((l) => ({ ankle: l.ankle, pitch: l.pitch, yaw: l.yaw })) as [LegPose, LegPose],
       arms,
     };

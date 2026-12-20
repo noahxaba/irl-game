@@ -5,6 +5,8 @@
  */
 export type HairStyle = 'rase' | 'court' | 'boucles' | 'afro' | 'queue' | 'long';
 export type Beard = 'aucune' | 'legere' | 'pleine';
+/** Haut du modèle détaillé : chemise à manches, ou débardeur (bras nus). */
+export type Outfit = 'debardeur' | 'chemise';
 
 export type Appearance = {
   name: string;
@@ -21,6 +23,7 @@ export type Appearance = {
   hips: number;
   /** Taille en mètres */
   height: number;
+  outfit: Outfit;
   jacket: boolean;
   jacketColor: string;
   topColor: string;
@@ -40,6 +43,10 @@ export const HAIR_STYLES: { id: HairStyle; label: string }[] = [
   { id: 'queue', label: 'Queue' },
   { id: 'long', label: 'Long' },
 ];
+export const OUTFITS: { id: Outfit; label: string }[] = [
+  { id: 'debardeur', label: 'Débardeur' },
+  { id: 'chemise', label: 'Chemise' },
+];
 export const BEARDS: { id: Beard; label: string }[] = [
   { id: 'aucune', label: 'Aucune' },
   { id: 'legere', label: 'Légère' },
@@ -57,6 +64,7 @@ export const DEFAULT_APPEARANCE: Appearance = {
   shoulders: 0.2,
   hips: 0,
   height: 1.78,
+  outfit: 'debardeur',
   jacket: true,
   jacketColor: '#1fb5a8',
   topColor: '#fff4ea',
@@ -93,6 +101,7 @@ export function randomAppearance(name = ''): Appearance {
     shoulders: Math.random() * 2 - 1,
     hips: Math.random() * 2 - 1,
     height: 1.6 + Math.random() * 0.32,
+    outfit: pick(OUTFITS).id,
     jacket: Math.random() > 0.3,
     jacketColor: pick(CLOTH_COLORS),
     topColor: pick(CLOTH_COLORS),

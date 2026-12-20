@@ -9,7 +9,8 @@ import '@fontsource/outfit/700.css';
 import './style.css';
 import { Joystick } from './input/joystick';
 import { Player } from './input/location';
-import { ProceduralCharacter } from './characters/rig';
+import { GltfCharacter, ProceduralCharacter, type CharacterRig } from './characters/rig';
+import { HERO_MODEL } from './characters/roster';
 import { DEFAULT_APPEARANCE, HAIR_STYLES, SKIN_TONES, loadAppearance } from './characters/appearance';
 
 const ORIGIN = { lng: 2.3637, lat: 48.8674 };
@@ -31,6 +32,10 @@ scene.add(new THREE.HemisphereLight(0xfff6df, 0x7787a0, 1.6));
 const sun = new THREE.DirectionalLight(0xffe6bc, 2.4);
 sun.position.set(-40, 60, 30);
 scene.add(sun);
+// Contre-jour rosé du coucher de soleil : détache la silhouette du sol.
+const rim = new THREE.DirectionalLight(0xff9ec4, 1.4);
+rim.position.set(30, 25, -50);
+scene.add(rim);
 
 // Sol : dalles de place piétonne aux couleurs du coucher de soleil, pour bien voir les pieds rester ancrés.
 function groundTexture(): THREE.CanvasTexture {
@@ -70,9 +75,21 @@ for (let i = 0; i < 40; i++) {
 
 const joystick = new Joystick(container, hudRoot);
 const player = new Player(ORIGIN, joystick, false);
-const hero = new ProceduralCharacter(loadAppearance() ?? DEFAULT_APPEARANCE);
+const appearance = loadAppearance() ?? DEFAULT_APPEARANCE;
+let hero: CharacterRig = new ProceduralCharacter(appearance);
 hero.object.scale.setScalar(DISPLAY);
 scene.add(hero.object);
+/** Modèle détaillé (GLB) animé par le même moteur de démarche. */
+async function useDetailed(on: boolean): Promise<void> {
+  const next: CharacterRig = on
+    ? await GltfCharacter.load(HERO_MODEL.url, { ...HERO_MODEL.options }).then((r) => (r.applyAppearance(appearance), r))
+    : new ProceduralCharacter(appearance);
+  next.object.scale.setScalar(DISPLAY);
+  scene.remove(hero.object);
+  hero.dispose?.();
+  hero = next;
+  scene.add(hero.object);
+}
 const shadow = (r: number) => {
   const s = new THREE.Mesh(new THREE.CircleGeometry(r, 28), new THREE.MeshBasicMaterial({ color: 0x1b2533, transparent: true, opacity: 0.3, depthWrite: false }));
   s.rotation.x = -Math.PI / 2;
@@ -123,7 +140,7 @@ panel.innerHTML = '<div style="font-size:16px;color:#ffd278">Labo de mouvement</
 hudRoot.append(panel);
 const speedEl = panel.querySelector('.lab-speed')!;
 let timeScale = 1;
-/** 0 = caméra du jeu, 1 = proche, 2 = de profil (pour juger la démarche). */
+/** 0 = caméra du jeu, 1 = proche, 2 = de profil (pour juger la démarche), 3 = portrait (face au personnage). */
 let camMode = 0;
 const button = (label: string, top: number, onClick: (b: HTMLButtonElement) => void) => {
   const b = document.createElement('button');
@@ -137,11 +154,19 @@ button('Ralenti : non', 12, (b) => {
   timeScale = timeScale === 1 ? 0.3 : 1;
   b.textContent = timeScale === 1 ? 'Ralenti : non' : 'Ralenti : oui';
 });
-const CAM_LABELS = ['Caméra : jeu', 'Caméra : proche', 'Caméra : profil'];
+const CAM_LABELS = ['Caméra : jeu', 'Caméra : proche', 'Caméra : profil', 'Caméra : portrait'];
 button(CAM_LABELS[0], 62, (b) => {
-  camMode = (camMode + 1) % 3;
+  camMode = (camMode + 1) % CAM_LABELS.length;
   b.textContent = CAM_LABELS[camMode];
 });
+
+const detailed = new URLSearchParams(location.search).get('hero') !== 'simple';
+button(detailed ? 'Modèle : détaillé' : 'Modèle : simple', 112, (b) => {
+  const on = b.textContent === 'Modèle : simple';
+  b.textContent = '…';
+  void useDetailed(on).then(() => (b.textContent = on ? 'Modèle : détaillé' : 'Modèle : simple'));
+});
+if (detailed) void useDetailed(true);
 
 let bearing = 0;
 let camX = 0, camZ = 0;
@@ -176,7 +201,12 @@ function tick(now: number): void {
   const k = 1 - Math.exp(-8 * realDt);
   camX += (east + player.velocity.east * 0.18 - camX) * k;
   camZ += (-north - player.velocity.north * 0.18 - camZ) * k;
-  if (camMode === 2) {
+  if (camMode === 3) {
+    // Portrait : face au personnage, à hauteur de buste.
+    const h = (player.heading * Math.PI) / 180;
+    camera.position.set(east + Math.sin(h) * 4.2, 2.9, -north - Math.cos(h) * 4.2);
+    camera.lookAt(east, 2.35, -north);
+  } else if (camMode === 2) {
     // De profil : la caméra reste sur le côté droit du personnage.
     const h = (player.heading * Math.PI) / 180;
     camera.position.set(east + Math.cos(h) * 9, 2.2, -north + Math.sin(h) * 9);
@@ -196,4 +226,4 @@ function tick(now: number): void {
 requestAnimationFrame(tick);
 
 // Accès de débogage depuis la console.
-(window as unknown as { __lab: unknown }).__lab = { player, hero, setTimeScale: (t: number) => (timeScale = t) };
+(window as unknown as { __lab: unknown }).__lab = { player, get hero() { return hero; }, setTimeScale: (t: number) => (timeScale = t), setBearing: (b: number) => (bearing = b), setCam: (m: number) => (camMode = m) };

@@ -1,5 +1,5 @@
 import {
-  BEARDS, CLOTH_COLORS, HAIR_COLORS, HAIR_STYLES, SKIN_TONES, randomAppearance,
+  BEARDS, CLOTH_COLORS, HAIR_COLORS, HAIR_STYLES, OUTFITS, SKIN_TONES, randomAppearance,
   type Appearance,
 } from '../characters/appearance';
 
@@ -111,6 +111,7 @@ export function openCreator(
         row('Hanches', slider('hips', -1, 1, 0.01)),
       ],
       Tenue: () => [
+        row('Haut (modèle détaillé)', chips(OUTFITS, () => a.outfit, (v) => set('outfit', v))),
         row(
           'Veste',
           chips(

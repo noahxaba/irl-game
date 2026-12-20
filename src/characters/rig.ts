@@ -3,6 +3,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { DEFAULT_APPEARANCE, type Appearance } from './appearance';
 import { BODY, Gait, type GaitPose } from './gait';
+import { SkeletonDriver } from './skeletonDriver';
 
 /** Un personnage affichable : un objet 3D (1 unité = 1 m, regarde vers +z) et son animation. */
 export interface CharacterRig {
@@ -279,6 +280,10 @@ export class GltfCharacter implements CharacterRig {
   private body: THREE.Mesh | null = null;
   private baseWeights: number[] = [];
   aiming = false;
+  private readonly driver: SkeletonDriver | null;
+  private readonly shoes: THREE.MeshStandardMaterial | null;
+  private readonly gait = new Gait();
+  private lastYaw: number | null = null;
 
   private constructor(model: THREE.Object3D, clips: THREE.AnimationClip[], private readonly opts: Required<GltfOptions>) {
     // Mise à l'échelle et pieds au sol.
@@ -304,7 +309,12 @@ export class GltfCharacter implements CharacterRig {
     console.info('[IRL] Modèle : hauteur d’origine', h.toFixed(3), '→ échelle', s.toFixed(3));
 
     if (opts.illustrated) illustrate(model, s);
+    else realistic(model);
+    this.shoes = model.getObjectByName('footL') ? addSneakers(model) : null;
 
+    // Mouvements procéduraux (moteur de démarche) si le squelette est reconnu ; sinon animations du fichier.
+    this.object.updateMatrixWorld(true);
+    this.driver = SkeletonDriver.tryCreate(model, this.object);
     this.mixer = new THREE.AnimationMixer(model);
     for (const clip of clips) {
       const n = clip.name.toLowerCase();
@@ -325,6 +335,7 @@ export class GltfCharacter implements CharacterRig {
     const k = a.height / this.opts.height;
     const w = 0.92 + a.build * 0.16;
     this.model.scale.set(this.baseScale * k * w, this.baseScale * k, this.baseScale * k * w);
+    this.driver?.measure();
     // Traits : les formes MakeHuman « $fe » (féminines) et « $ma » (masculines).
     const body = this.body;
     if (body?.morphTargetDictionary && body.morphTargetInfluences) {
@@ -348,9 +359,17 @@ export class GltfCharacter implements CharacterRig {
     for (const part of this.parts.values()) {
       const u = part.userData.recolor as { uTop: { value: THREE.Color }; uBottom: { value: THREE.Color } } | undefined;
       if (!u) continue;
-      u.uTop.value.set(a.jacket ? a.jacketColor : a.topColor);
+      u.uTop.value.set(a.outfit === 'chemise' && a.jacket ? a.jacketColor : a.topColor);
       u.uBottom.value.set(a.pantsColor);
     }
+    // Musculature (forme « muscle » du corps et des vêtements) selon la corpulence.
+    for (const part of this.parts.values()) {
+      const i = part.morphTargetDictionary?.muscle;
+      if (i !== undefined && part.morphTargetInfluences) part.morphTargetInfluences[i] = 0.15 + a.build * 0.85;
+      const u = part.userData.recolor as { uTank: { value: number } } | undefined;
+      if (u) u.uTank.value = a.outfit === 'debardeur' ? 1 : 0;
+    }
+    this.shoes?.color.set(a.shoesColor);
     // Sourcils de la couleur des cheveux.
     for (const [n, part] of this.parts) if (n.startsWith('eyebrow')) tint(part, a.hairColor, HAIR_TEXTURE_AVG);
   }
@@ -381,6 +400,14 @@ export class GltfCharacter implements CharacterRig {
    * Pas de bascule brusque d'une animation à l'autre, et la cadence des pas colle à la vitesse réelle.
    */
   update(dt: number, speed: number): void {
+    if (this.driver && !this.aiming) {
+      const yaw = this.object.rotation.y;
+      let dYaw = this.lastYaw === null ? 0 : yaw - this.lastYaw;
+      dYaw = Math.atan2(Math.sin(dYaw), Math.cos(dYaw));
+      this.lastYaw = yaw;
+      if (dt > 0) this.driver.apply(this.gait.update(dt, speed, dYaw));
+      return;
+    }
     const { idle, walk, run, aim } = this.actions;
     if (this.aiming && aim) {
       if (this.locoStarted) {
@@ -465,28 +492,134 @@ const CLOTHES_PART_NAMES = ['suit', 'shirt', 'pants', 'jeans', 'tshirt', 'jacket
  * puis teintée avec la couleur du haut au-dessus de la taille, et celle du bas en dessous.
  */
 function makeRecolorable(mesh: THREE.Mesh): void {
-  const mat = mesh.material as THREE.MeshToonMaterial;
+  const mat = mesh.material as THREE.MeshToonMaterial | THREE.MeshStandardMaterial;
   const uniforms = {
     uTop: { value: new THREE.Color('#fff4ea') },
     uBottom: { value: new THREE.Color('#2d2a5a') },
     uWaist: { value: 0.93 },
+    uTank: { value: 0 },
   };
   mat.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
     shader.vertexShader = shader.vertexShader
-      .replace('void main() {', 'varying float vBindY;\nvoid main() {\n  vBindY = position.y;')
+      .replace('void main() {', 'varying vec3 vBind;\nvoid main() {\n  vBind = position;')
+      // Tissu légèrement gonflé : la peau ne traverse jamais, même musclée ou en mouvement.
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\n  transformed += normalize(objectNormal) * 0.005;');
     shader.fragmentShader = shader.fragmentShader
-      .replace('void main() {', 'uniform vec3 uTop;\nuniform vec3 uBottom;\nuniform float uWaist;\nvarying float vBindY;\nvoid main() {')
+      .replace('void main() {', `uniform vec3 uTop;\nuniform vec3 uBottom;\nuniform float uWaist;\nuniform float uTank;\nvarying vec3 vBind;\nvoid main() {
+        if (uTank > 0.5 && vBind.y > uWaist + 0.05 && ${TANK_CUT}) discard;`)
       .replace(
         '#include <map_fragment>',
         `#include <map_fragment>
         float lum = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
         float shade = clamp(0.35 + lum * 1.6, 0.0, 1.15);
-        diffuseColor.rgb = mix(uBottom, uTop, smoothstep(uWaist - 0.02, uWaist + 0.02, vBindY)) * shade;`,
+        // Débardeur : tissu uni (on estompe boutons et poches de la chemise d'origine).
+        if (uTank > 0.5 && vBind.y > uWaist + 0.02) shade = mix(shade, 1.0, 0.65);
+        diffuseColor.rgb = mix(uBottom, uTop, smoothstep(uWaist - 0.02, uWaist + 0.02, vBind.y)) * shade;`,
       );
   };
   mat.color.set(0xffffff);
   mesh.userData.recolor = uniforms;
+}
+
+/**
+ * Découpe du débardeur dans la chemise (coordonnées de la pose de repos, en A, regard vers +z) :
+ * manches et épaules retirées, bretelles gardées, encolure dégagée.
+ */
+const TANK_CUT = `(
+  abs(vBind.x) > 0.178 ||
+  length(vec2((abs(vBind.x) - 0.2) / 0.085, (vBind.y - 1.29) / 0.13)) < 1.0 ||
+  length(vec2(vBind.x / 0.085, (vBind.y - 1.40) / (vBind.z > 0.0 ? 0.15 : 0.08))) < 1.0
+)`;
+
+/**
+ * Peau du modèle détaillé : un peu reculée en profondeur pour que les vêtements gagnent toujours
+ * (la peau sous les habits est gardée pour la tenue débardeur), pieds masqués sous les baskets.
+ */
+function prepareSkin(mesh: THREE.Mesh): void {
+  const mat = mesh.material as THREE.MeshStandardMaterial;
+  mat.polygonOffset = true;
+  mat.polygonOffsetFactor = 2;
+  mat.polygonOffsetUnits = 4;
+  mat.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader.replace('void main() {', 'varying vec3 vBind;\nvoid main() {\n  vBind = position;');
+    shader.fragmentShader = shader.fragmentShader.replace('void main() {', 'varying vec3 vBind;\nvoid main() {\n  if (vBind.y < 0.11) discard;');
+  };
+}
+
+/** Rendu réaliste doux : matières PBR du modèle (textures, relief des vêtements), peau satinée. */
+function realistic(model: THREE.Object3D): void {
+  model.traverse((o) => {
+    const mesh = o as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    mesh.frustumCulled = false;
+    const mat = mesh.material as THREE.MeshStandardMaterial;
+    mat.metalness = 0;
+    const name = mesh.name.toLowerCase();
+    if (CLOTHES_PART_NAMES.some((c) => name.includes(c))) {
+      mat.roughness = 0.9;
+      if (mat.normalMap) mat.normalScale.set(1.2, 1.2);
+      makeRecolorable(mesh);
+    } else if (mesh.morphTargetDictionary && 'muscle' in mesh.morphTargetDictionary) {
+      mat.roughness = 0.55;
+      prepareSkin(mesh);
+    } else {
+      mat.roughness = 0.8;
+    }
+  });
+}
+
+/**
+ * Baskets construites en code (le modèle MakeHuman est pieds nus) : semelle claire, tige colorée,
+ * accrochées aux os des pieds pour suivre le déroulé du pas.
+ */
+function addSneakers(model: THREE.Object3D): THREE.MeshStandardMaterial {
+  const upper = new THREE.MeshStandardMaterial({ color: '#ff8a3d', roughness: 0.7 });
+  const sole = new THREE.MeshStandardMaterial({ color: '#f4efe8', roughness: 0.85 });
+  // Empreinte du pied (vue du dessus) : talon rond, avant-pied plus large, pointe arrondie.
+  const outline = (w: number, l: number) => {
+    const sh = new THREE.Shape();
+    sh.moveTo(0, -l * 0.5);
+    sh.bezierCurveTo(w * 0.55, -l * 0.5, w * 0.48, -l * 0.15, w * 0.52, l * 0.12);
+    sh.bezierCurveTo(w * 0.58, l * 0.42, w * 0.3, l * 0.5, 0, l * 0.5);
+    sh.bezierCurveTo(-w * 0.32, l * 0.5, -w * 0.5, l * 0.4, -w * 0.46, l * 0.12);
+    sh.bezierCurveTo(-w * 0.42, -l * 0.15, -w * 0.55, -l * 0.5, 0, -l * 0.5);
+    return sh;
+  };
+  const slab = (w: number, l: number, h: number, bevel: number) => {
+    const g = new THREE.ExtrudeGeometry(outline(w, l), { depth: h, bevelEnabled: true, bevelThickness: bevel, bevelSize: bevel, bevelSegments: 4, curveSegments: 16 });
+    g.rotateX(Math.PI / 2); // l'empreinte passe à plat, l'épaisseur vers le bas
+    g.translate(0, h + bevel, 0);
+    return g;
+  };
+  model.updateMatrixWorld(true);
+  for (const s of ['L', 'R']) {
+    const foot = model.getObjectByName(`foot${s}`) as THREE.Bone | undefined;
+    const toe = model.getObjectByName(`toe1-1${s}`);
+    if (!foot || !toe) continue;
+    const ankle = foot.getWorldPosition(new THREE.Vector3());
+    const tip = toe.getWorldPosition(new THREE.Vector3());
+    const unit = ankle.y / 0.069; // échelle du modèle (cheville à 6,9 cm sur le modèle d'origine)
+    const shoe = new THREE.Group();
+    const len = 0.272 * unit, w = 0.1 * unit;
+    const soleMesh = new THREE.Mesh(slab(w, len, 0.018 * unit, 0.005 * unit), sole);
+    const upperGeo = slab(w * 0.86, len * 0.93, 0.036 * unit, 0.02 * unit);
+    upperGeo.translate(0, 0.02 * unit, -0.006 * unit);
+    const upperMesh = new THREE.Mesh(upperGeo, upper);
+    // Col de la chaussure autour de la cheville.
+    const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.043 * unit, 0.05 * unit, 0.055 * unit, 16), upper);
+    collar.position.set(0, 0.075 * unit, -len * 0.27);
+    shoe.add(soleMesh, upperMesh, collar);
+    for (const m of [soleMesh, upperMesh, collar]) m.frustumCulled = false;
+    // Centre de l'empreinte entre le talon et le bout des orteils, posé au sol, orienté vers la pointe.
+    const mid = new THREE.Vector3((ankle.x + tip.x) / 2, 0, ankle.z - 0.075 * unit + len / 2);
+    shoe.position.copy(mid);
+    shoe.rotation.y = Math.atan2(tip.x - ankle.x, tip.z - ankle.z) * 0.6;
+    model.add(shoe);
+    shoe.updateMatrixWorld(true);
+    foot.attach(shoe);
+  }
+  return upper;
 }
 
 /** Teinte un matériau texturé vers une couleur cible (multiplication, plafonnée à 1). */

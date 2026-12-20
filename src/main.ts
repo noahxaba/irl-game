@@ -173,12 +173,12 @@ async function teleportToGps(): Promise<boolean> {
 }
 
 /**
- * Par défaut, le héros est le personnage simple animé par le moteur de démarche (mouvements fluides).
- * Le modèle 3D détaillé (public/models/hero.glb) reste disponible avec ?hero=glb.
+ * Le héros est le modèle détaillé (public/models/hero.glb), animé par le moteur de démarche.
+ * ?hero=simple garde le personnage simple construit en code.
  * Pour tester un autre modèle sans le publier : ajoute ?model=<adresse du .glb> au lien.
  */
 const modelOverride = new URLSearchParams(location.search).get('model');
-const wantGlb = modelOverride !== null || new URLSearchParams(location.search).get('hero') === 'glb';
+const wantGlb = modelOverride !== null || new URLSearchParams(location.search).get('hero') !== 'simple';
 async function loadHeroModel(): Promise<void> {
   if (!wantGlb) return;
   const url = modelOverride ?? HERO_MODEL.url;
@@ -187,8 +187,8 @@ async function loadHeroModel(): Promise<void> {
       const head = await fetch(url, { method: 'HEAD', cache: 'no-store' });
       if (!head.ok) return; // pas encore de modèle : on garde le personnage provisoire
     }
-    const toon = new URLSearchParams(location.search).get('toon') !== '0';
-    const rig = await GltfCharacter.load(url, { ...HERO_MODEL.options, illustrated: HERO_MODEL.options.illustrated && toon });
+    const toon = new URLSearchParams(location.search).get('toon') === '1';
+    const rig = await GltfCharacter.load(url, { ...HERO_MODEL.options, illustrated: HERO_MODEL.options.illustrated || toon });
     gltfRig = rig;
     rig.applyAppearance(appearance);
     avatar.setRig(rig);

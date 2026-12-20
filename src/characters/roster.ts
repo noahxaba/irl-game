@@ -6,5 +6,6 @@ import type { GltfOptions } from './rig';
  */
 export const HERO_MODEL: { url: string; options: GltfOptions } = {
   url: './models/hero.glb',
-  options: { height: 1.8, illustrated: true },
+  // Rendu réaliste doux par défaut ; ?toon=1 remet le style illustré (cel-shading + contour).
+  options: { height: 1.8, illustrated: false },
 };
