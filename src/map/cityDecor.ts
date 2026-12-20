@@ -570,7 +570,9 @@ export class CityDecorLayer implements CustomLayerInterface {
     buildingView.uPlayer.value.set(px,pz);
     buildingView.uForward.value.set(fx,fz);
     buildingView.uHolePx.value.set((screen.x+1)*w*.5,(screen.y+1)*h*.5);
-    buildingView.uHoleR.value=Math.min(w*.53,h*.36)*Math.min(1,Math.max(0,(pitch-23)/20));
+    // Au dézoom, ne pas effacer un quartier entier autour du personnage.
+    const zoomFactor = Math.min(1, 2 ** (this.map.getZoom() - 20.25));
+    buildingView.uHoleR.value=Math.min(w*.53,h*.36)*Math.min(1,Math.max(0,(pitch-23)/20))*zoomFactor;
     const reach=pitch<30 ? 0 : Math.min(34, 9*Math.tan(pitch*Math.PI/180));
     for (const k of [this.trees,this.pines,this.poplars]) k.clearView(px,pz,fx,fz,reach);
     this.walkers.update(now);

@@ -9,7 +9,7 @@ export function installSurfaces(map:CityMap):void {
 type Pt = [number,number];
 const SIZE = 1536;
 const SPAN = 768; // mètres Mercator, soit ~505 m à Paris
-const PERIOD = 8;
+const PERIOD = 16;
 
 // Rouge : grain. Vert : joints, chanfrein et variation par dalle.
 // Les mipmaps sont générées après la combinaison des motifs, avant l'échantillonnage.
@@ -18,13 +18,13 @@ function materials() {
   const data=new Uint8Array(size*size*4);
   let seed=812;
   const random=()=> (seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296;
-  const stone=Array.from({length:128},()=>24*(random()-.5));
+  const stone=Array.from({length:128},()=>34*(random()-.5));
   for(let y=0;y<size;y++) for(let x=0;x<size;x++){
     const row=y>>5, u=(x+32*(row%2))%size;
     const seam=Math.min(u%64,y%32);
     const k=4*(y*size+x);
     data[k]=Math.round(128+118*(random()+random()-1));
-    data[k+1]=Math.round(128+stone[row*8+(u>>6)]+(seam===0?-93:seam===1?-31:seam===2?45:0));
+    data[k+1]=Math.round(128+stone[row*8+(u>>6)]+(seam===0?-108:seam===1?-42:seam===2?55:0));
     data[k+3]=255;
   }
   const tex=new THREE.DataTexture(data,size,size);
@@ -54,6 +54,8 @@ export class GroundDetail {
     const mat=new THREE.ShaderMaterial({
       depthTest:false,depthWrite:false,side:THREE.DoubleSide,
       blending:THREE.CustomBlending,blendSrc:THREE.SrcAlphaFactor,blendDst:THREE.OneMinusSrcAlphaFactor,
+      // Le canvas partagé reste opaque, même au fond d'un joint sombre.
+      blendSrcAlpha:THREE.ZeroFactor,blendDstAlpha:THREE.OneFactor,
       uniforms:{maskMap:{value:this.mask},grainMap:{value:materials()},repeats:{value:SPAN/PERIOD}},
       vertexShader:`
         varying vec2 ground;
@@ -68,10 +70,11 @@ export class GroundDetail {
         void main(){
           vec2 uvWorld=ground*repeats;
           vec2 kind=texture2D(maskMap,ground).rg;
-          vec2 sampleFine=texture2D(grainMap,uvWorld).rg-.5;
-          float coarse=texture2D(grainMap,uvWorld*.25).r-.5;
-          float grain=.14*sampleFine.r+.075*coarse;
-          float stone=sampleFine.g*.56+grain*.58;
+          float joint=texture2D(grainMap,uvWorld).g-.5;
+          float fine=texture2D(grainMap,uvWorld*2.0).r-.5;
+          float coarse=texture2D(grainMap,uvWorld*.5).r-.5;
+          float grain=.19*fine+.095*coarse;
+          float stone=joint*.67+grain*.38;
           float detail=dot(kind,vec2(grain,stone));
           vec2 edge=min(ground,1.0-ground);
           float fade=smoothstep(.0,.08,min(edge.x,edge.y));
@@ -116,15 +119,16 @@ export class GroundDetail {
     c.fillRect(0,0,SIZE,SIZE);
     c.restore();
     c.lineJoin=c.lineCap='round';
-    for(const [color,extra] of [['#00ff00',5],['#000000',.8],['#ff0000',0]] as const){
+    // La chaussée reste prioritaire lorsque plusieurs polygones OSM se recouvrent.
+    c.fillStyle='#00ff00';
+    c.fill(this.plazas);
+    for(const [color,extra] of [['#00ff00',4.6],['#000000',1.45],['#ff0000',.35]] as const){
       c.strokeStyle=color;
       for(const [half,path] of this.ways){
         c.lineWidth=2*half+extra;
         c.stroke(path);
       }
     }
-    c.fillStyle='#00ff00';
-    c.fill(this.plazas);
     this.mask.needsUpdate=true;
   }
 }
