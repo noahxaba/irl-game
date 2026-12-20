@@ -14,8 +14,9 @@ import { FootLock } from './footLock';
  *
  * Base : « Universal Base Characters » de Quaternius (licence CC0), corps lisse homme et femme,
  * squelette type mannequin, formes du visage réglables. Tout le reste est construit en code :
- * - vêtements = « coques » du corps légèrement gonflées et découpées en shader (t-shirt, débardeur,
- *   sweat, pantalon, short), couleurs unies ;
+ * - vêtements = vrais maillages séparés (t-shirt, débardeur, sweat, veste, pantalon, short) modelés dans
+ *   Blender sur chaque corps (tools/blender/build_clothes.py) : épaisseur, ourlets nets, tissu qui tombe ;
+ *   couleurs, coutures et motifs dessinés en shader ;
  * - cheveux = coque du crâne (rasé, court, bouclé, afro) + mèches modelées (queue, long) ;
  * - barbe peinte ou en volume, baskets accrochées aux pieds, fin contour encré.
  * Les mouvements viennent de clips capturés (mocap.ts), corrigés par le moteur de démarche (gait.ts) :
@@ -40,7 +41,48 @@ function loadBase(sex: Sex): Promise<THREE.Group> {
   return p;
 }
 
+/**
+ * Vrais vêtements (maillages séparés, avec épaisseur et ourlets), fabriqués dans Blender sur chaque corps
+ * par tools/blender/build_clothes.py. Leur squelette est celui du corps : on recâble seulement les numéros d'os.
+ */
+const CLOTHES = { m: './models/clothes_m.glb', f: './models/clothes_f.glb' } as const;
+/** Pièces disponibles (noms des maillages dans le fichier). */
+type Garment = 'haut_tshirt' | 'haut_debardeur' | 'haut_long' | 'veste' | 'bas_long' | 'bas_court';
+const GARMENTS: Garment[] = ['haut_tshirt', 'haut_debardeur', 'haut_long', 'veste', 'bas_long', 'bas_court'];
+
+async function loadClothes(sex: Sex, base: THREE.Group): Promise<Map<Garment, THREE.BufferGeometry>> {
+  const loader = new GLTFLoader();
+  const g = await loader.loadAsync(CLOTHES[sex]).catch(() => loader.loadAsync(CLOTHES[sex].replace(/\.glb$/, '.json')));
+  let body: THREE.SkinnedMesh | null = null;
+  base.traverse((o) => {
+    if ((o as THREE.SkinnedMesh).isSkinnedMesh && /^super/i.test(o.name)) body = o as THREE.SkinnedMesh;
+  });
+  const order = new Map<string, number>();
+  (body as THREE.SkinnedMesh | null)?.skeleton.bones.forEach((b, i) => order.set(b.name, i));
+  const out = new Map<Garment, THREE.BufferGeometry>();
+  g.scene.traverse((o) => {
+    const m = o as THREE.SkinnedMesh;
+    if (!m.isSkinnedMesh || !GARMENTS.includes(m.name as Garment)) return;
+    const geo = m.geometry;
+    // Numéros d'os du fichier -> numéros d'os du corps (même squelette, ordre éventuellement différent).
+    const remap = m.skeleton.bones.map((b) => order.get(b.name) ?? 0);
+    const si = geo.attributes.skinIndex;
+    const idx = new Uint16Array(si.count * 4);
+    for (let i = 0; i < si.count; i++) for (let k = 0; k < 4; k++) idx[i * 4 + k] = remap[si.getComponent(i, k)];
+    geo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(idx, 4));
+    // Face intérieure du tissu (uv.x = 1), plus sombre.
+    const uv = geo.attributes.uv;
+    const inner = new Float32Array(geo.attributes.position.count);
+    if (uv) for (let i = 0; i < inner.length; i++) inner[i] = uv.getX(i) > 0.5 ? 1 : 0;
+    geo.setAttribute('aInner', new THREE.BufferAttribute(inner, 1));
+    geo.deleteAttribute('uv');
+    out.set(m.name as Garment, geo);
+  });
+  return out;
+}
+
 const ready = new Map<Sex, THREE.Group>();
+const clothes = new Map<Sex, Map<Garment, THREE.BufferGeometry>>();
 const PROCEDURAL = typeof location !== 'undefined' && new URLSearchParams(location.search).get('anim') === 'procedural';
 let moves: Awaited<ReturnType<typeof loadMoves>> | null = null;
 /** Charge les deux corps de base et les clips de mouvement (une fois) ; ensuite les personnages se créent sans attendre. */
@@ -53,9 +95,14 @@ export async function preloadStylized(): Promise<void> {
   ready.set('m', m);
   ready.set('f', f);
   moves = mv;
+  if (!clothes.size) {
+    const [cm, cf] = await Promise.all([loadClothes('m', m), loadClothes('f', f)]);
+    clothes.set('m', cm);
+    clothes.set('f', cf);
+  }
 }
 export function stylizedReady(): boolean {
-  return ready.size === 2;
+  return ready.size === 2 && clothes.size === 2;
 }
 
 /** Repères du corps en pose de repos (T), en mètres, lus sur le squelette. */
@@ -174,23 +221,17 @@ function stylize(shader: THREE.WebGLProgramParametersWithUniforms, rim: number, 
 
 /** Zones des vêtements et des cheveux, en GLSL (coordonnées de repos, uniformes de repères). */
 const GLSL_ZONES = {
+  // Peau cachée sous le haut et le bas : en retrait de 3-4 cm des ourlets des vrais vêtements (build_clothes.py),
+  // pour qu'on voie la peau en regardant sous un ourlet et que rien ne traverse le tissu en mouvement.
   top: `(
-    vBind.y > mix(uPelvisY, uWaistY, 0.3) &&
-    (
-      (abs(vBind.x) <= uShoulderX + 0.01 && vBind.y < uNeckY - 0.03 + 0.07 * smoothstep(0.055, 0.13, abs(vBind.x)) - (vBind.z > 0.0 ? 0.035 * (1.0 - smoothstep(0.0, 0.09, abs(vBind.x))) : 0.0)) ||
-      (abs(vBind.x) > uShoulderX && abs(vBind.x) < uSleeveX && vBind.y > uArmY - 0.16)
-    ) &&
-    !(uTank > 0.5 && abs(vBind.x) > uShoulderX - 0.085 && vBind.y > uArmY - 0.13 && abs(vBind.x) > 0.095)
+    vBind.y > mix(uPelvisY, uWaistY, 0.3) + 0.04 &&
+    vBind.y < uNeckY - 0.06 + 0.07 * smoothstep(0.055, 0.13, abs(vBind.x))
+      - (0.035 + uTank * 0.06) * (1.0 - smoothstep(0.0, 0.09, abs(vBind.x))) * smoothstep(-0.03, 0.03, vBind.z) - uTank * 0.02 &&
+    abs(vBind.x) < (uTank > 0.5
+      ? mix(uShoulderX - 0.06, 0.095, smoothstep(uArmY - 0.17, uArmY - 0.05, vBind.y))
+      : uSleeveX - 0.04)
   )`,
-  jacket: `(
-    vBind.y > uPelvisY - 0.03 &&
-    (
-      (abs(vBind.x) <= uShoulderX + 0.01 && vBind.y < uNeckY + 0.01 + 0.05 * smoothstep(0.05, 0.13, abs(vBind.x)) - 0.07 * smoothstep(uTorsoZ - 0.01, uTorsoZ + 0.06, vBind.z)) ||
-      (abs(vBind.x) > uShoulderX && abs(vBind.x) < uSleeveX && vBind.y > uArmY - 0.17)
-    ) &&
-    !(vBind.z > 0.0 && abs(vBind.x) < 0.035 + 0.05 * smoothstep(uWaistY + 0.25, uNeckY, vBind.y))
-  )`,
-  bottom: `(vBind.y < uWaistY + 0.02 && vBind.y > uHemY && abs(vBind.x) < 0.3)`,
+  bottom: `(vBind.y < uWaistY - 0.02 && vBind.y > uHemY + 0.04 && abs(vBind.x) < 0.3)`,
   hair: `(
     vBind.y > mix(uHeadY - 0.02, uBrowY + 0.055 + 0.012 * smoothstep(0.02, 0.06, abs(vBind.x)) * (1.0 - smoothstep(0.065, 0.08, abs(vBind.x)))
       , smoothstep(uHeadZ - 0.02, uHeadZ + 0.09, vBind.z)) - (abs(vBind.x) > 0.075 ? 0.03 : 0.0) &&
@@ -260,6 +301,8 @@ export class StylizedCharacter implements CharacterRig {
   private beardU: Uniforms = {};
   private jacketU: Uniforms = {};
   private jacketMeshes: THREE.Object3D[] = [];
+  /** Vrais vêtements portés (maillage + contour), affichés selon la tenue. */
+  private garments = new Map<Garment, THREE.Object3D[]>();
   private hood: THREE.Object3D | null = null;
   private shoes: THREE.Object3D[] = [];
   private shoeStyle: Appearance['shoeStyle'] | null = null;
@@ -335,8 +378,8 @@ export class StylizedCharacter implements CharacterRig {
     // Peau : teinte du joueur, pieds cachés dans les baskets, barbe légère peinte.
     const skin = body.material as THREE.MeshStandardMaterial;
     // uSmooth : part de la normale « tissu » (0 = collé au corps, 1 = tube parfait).
-    this.bottomU = { ...common, uColor: { value: new THREE.Color() }, uHemY: { value: 0 }, uKind: { value: 0 }, uSmooth: { value: 0.55 } };
-    this.topU = { ...common, uColor: { value: new THREE.Color() }, uSleeveX: { value: 0 }, uTank: { value: 0 }, uPocket: { value: 0 }, uLong: { value: 0 }, uSmooth: { value: 0.6 } };
+    this.bottomU = { ...common, uColor: { value: new THREE.Color() }, uHemY: { value: 0 }, uKind: { value: 0 }, uSmooth: { value: 0.15 } };
+    this.topU = { ...common, uColor: { value: new THREE.Color() }, uSleeveX: { value: 0 }, uTank: { value: 0 }, uPocket: { value: 0 }, uLong: { value: 0 }, uSmooth: { value: 0.15 } };
     skin.metalness = 0;
     skin.roughness = 0.68;
     skin.roughnessMap = null;
@@ -410,10 +453,12 @@ export class StylizedCharacter implements CharacterRig {
       ink.customProgramCacheKey = () => key + '-contour';
       return [mat, ink] as const;
     };
-    const skinned = (mat: THREE.Material) => {
-      const m = new THREE.SkinnedMesh(body!.geometry, mat);
-      m.morphTargetInfluences = body!.morphTargetInfluences;
-      m.morphTargetDictionary = body!.morphTargetDictionary;
+    const skinned = (mat: THREE.Material, geo?: THREE.BufferGeometry) => {
+      const m = new THREE.SkinnedMesh(geo ?? body!.geometry, mat);
+      if (!geo) {
+        m.morphTargetInfluences = body!.morphTargetInfluences;
+        m.morphTargetDictionary = body!.morphTargetDictionary;
+      }
       body!.parent!.add(m);
       m.position.copy(body!.position);
       m.quaternion.copy(body!.quaternion);
@@ -433,9 +478,21 @@ export class StylizedCharacter implements CharacterRig {
     bodyInk.customProgramCacheKey = () => 'contour-peau';
     skinned(bodyInk);
 
-    // Bas, puis haut par-dessus (plus gonflé).
-    const [bm, bi] = shell(this.bottomU, '0.009', GLSL_ZONES.bottom, 0.2, 'bas', '');
-    const [tm, ti] = shell(this.topU, '0.014', GLSL_ZONES.top, 0.22, 'haut');
+    // Vrais vêtements : maillages à part (pas de gonflement ni de découpe en shader), face intérieure plus sombre.
+    const garmentMat = (u: Uniforms, rim: number, key: string) => {
+      const [mat, ink] = shell(u, '0.0', 'true', rim, key);
+      const prev = mat.onBeforeCompile;
+      mat.onBeforeCompile = (sh, r) => {
+        prev.call(mat, sh, r);
+        sh.vertexShader = sh.vertexShader.replace('void main() {', 'attribute float aInner;\nvarying float vInner;\nvoid main() {\n  vInner = aInner;');
+        sh.fragmentShader = sh.fragmentShader
+          .replace('void main() {', 'varying float vInner;\nvoid main() {')
+          .replace('#include <emissivemap_fragment>', 'diffuseColor.rgb *= mix(1.0, 0.72, vInner);\n#include <emissivemap_fragment>');
+      };
+      return [mat, ink] as const;
+    };
+    const [bm, bi] = garmentMat(this.bottomU, 0.2, 'bas');
+    const [tm, ti] = garmentMat(this.topU, 0.22, 'haut');
     // Motifs dessinés en shader : poche et cordons du sweat à capuche, bandes du jogging, coutures du jean.
     const patterns: [THREE.Material, string][] = [
       [tm, `diffuseColor.rgb = uColor;
@@ -443,10 +500,10 @@ export class StylizedCharacter implements CharacterRig {
     float ax = abs(vBind.x);
     bool sleeve = ax > uShoulderX;
     // Col en bord-côte (plus sombre), sauf débardeur.
-    float yN = uNeckY - 0.03 + 0.07 * smoothstep(0.055, 0.13, ax) - (vBind.z > 0.0 ? 0.035 * (1.0 - smoothstep(0.0, 0.09, ax)) : 0.0);
+    float yN = uNeckY - 0.03 + 0.008 * uLong + 0.07 * smoothstep(0.055, 0.13, ax) - 0.035 * (1.0 - smoothstep(0.0, 0.09, ax)) * smoothstep(-0.03, 0.03, vBind.z);
     if (!sleeve && uTank < 0.5 && vBind.y > yN - 0.013) diffuseColor.rgb *= 0.8 + 0.06 * step(0.5, fract(vBind.x * 180.0));
     // Ourlet du bas et bas des manches : bande repliée et surpiqûre (bord-côte sur les sweats).
-    float hem = vBind.y - mix(uPelvisY, uWaistY, 0.3);
+    float hem = vBind.y - mix(uPelvisY, uWaistY, 0.3) + 0.025 * uLong;
     float cuff = sleeve ? uSleeveX - ax : 1.0;
     float edge = min(sleeve ? 1.0 : hem, uTank > 0.5 ? 1.0 : cuff);
     if (edge < 0.024) diffuseColor.rgb *= uLong > 0.5 ? 0.8 + 0.07 * step(0.5, fract((vBind.x + vBind.y + vBind.z) * 170.0)) : 0.9;
@@ -484,14 +541,14 @@ export class StylizedCharacter implements CharacterRig {
   }
   if (uKind > 0.5 && uKind < 1.5) {
     // Jogging : bande latérale claire, chevilles et ceinture élastiques côtelées, cordon.
-    if (outer > 0.82) diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.97), 0.9);
+    if (outer > 0.95) diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.97), 0.9);
     if (vBind.y < uHemY + 0.06 || belt < 0.04) diffuseColor.rgb *= 0.82 + 0.1 * step(0.5, fract(vBind.x * 160.0 + vBind.z * 160.0));
     if (vBind.z > 0.0 && belt > 0.035 && belt < 0.1 && abs(ax - 0.022) < 0.003) diffuseColor.rgb = vec3(0.95);
   } else if (uKind > 1.5) {
     // Jean : sergé en diagonale, couture extérieure surpiquée, ceinture, braguette, poches, ourlet retourné.
     vec3 thread = vec3(0.86, 0.6, 0.3);
     diffuseColor.rgb *= 0.93 + 0.07 * step(0.5, fract((vBind.x + vBind.y + vBind.z) * 220.0));
-    if (abs(outer - 0.93) < 0.03 && fract(vBind.y * 70.0) > 0.45) diffuseColor.rgb = thread;
+    if (abs(outer - 0.97) < 0.012 && fract(vBind.y * 70.0) > 0.45) diffuseColor.rgb = thread;
     if (belt < 0.035) {
       diffuseColor.rgb *= 0.9;
       if (abs(belt - 0.004) < 0.0016 || abs(belt - 0.031) < 0.0016) diffuseColor.rgb = thread;
@@ -534,21 +591,30 @@ export class StylizedCharacter implements CharacterRig {
         sh.fragmentShader = sh.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>\n  ${code}`);
       };
     }
-    skinned(bi);
-    skinned(bm);
-    skinned(ti);
-    skinned(tm);
+    const pieces = clothes.get(sex)!;
+    const wear = (g: Garment, mat: THREE.Material, ink: THREE.Material) => {
+      const geo = pieces.get(g);
+      if (!geo) return [];
+      const both = [skinned(ink, geo), skinned(mat, geo)];
+      this.garments.set(g, both);
+      return both;
+    };
+    this.garments = new Map();
+    wear('bas_long', bm, bi);
+    wear('bas_court', bm, bi);
+    wear('haut_tshirt', tm, ti);
+    wear('haut_debardeur', tm, ti);
+    wear('haut_long', tm, ti);
 
     // Veste ouverte par-dessus le haut : manches longues, devant ouvert.
-    this.jacketU = { ...common, uColor: { value: new THREE.Color() }, uSleeveX: { value: mk.wristX - 0.035 }, uSmooth: { value: 0.6 } };
-    const [jm, ji] = shell(this.jacketU, '0.024', GLSL_ZONES.jacket, 0.22, 'veste');
+    this.jacketU = { ...common, uColor: { value: new THREE.Color() }, uSleeveX: { value: mk.wristX - 0.035 }, uSmooth: { value: 0.15 } };
+    const [jm, ji] = garmentMat(this.jacketU, 0.22, 'veste');
     const jPrev = jm.onBeforeCompile;
-    jm.side = THREE.DoubleSide;
     jm.onBeforeCompile = (sh, r) => {
       jPrev.call(jm, sh, r);
-      sh.fragmentShader = sh.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>\n  diffuseColor.rgb = gl_FrontFacing ? uColor : uColor * 0.55;`);
+      sh.fragmentShader = sh.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>\n  diffuseColor.rgb = uColor;`);
     };
-    this.jacketMeshes = [skinned(ji), skinned(jm)];
+    this.jacketMeshes = wear('veste', jm, ji);
 
     // Cheveux : coque du crâne, avec relief pour les boucles et l'afro.
     this.hairU = { ...common, uColor: { value: new THREE.Color() }, uThick: { value: 0.01 }, uBumps: { value: 0 } };
@@ -726,6 +792,12 @@ void main() {
     this.topU.uLong.value = longSleeves ? 1 : 0;
     (this.jacketU.uColor.value as THREE.Color).set(a.jacketColor);
     for (const jm of this.jacketMeshes) jm.visible = outfit === 'veste';
+    const topPiece: Garment = longSleeves ? 'haut_long' : outfit === 'debardeur' ? 'haut_debardeur' : 'haut_tshirt';
+    const bottomPiece: Garment = a.bottom === 'short' ? 'bas_court' : 'bas_long';
+    for (const [g, ms] of this.garments) {
+      if (g === 'veste') continue;
+      for (const gm of ms) gm.visible = g === topPiece || g === bottomPiece;
+    }
     // Capuche posée sur la nuque, à la couleur du sweat.
     if (this.hood) this.hood.removeFromParent();
     this.hood = outfit === 'capuche' ? buildHood(this.model!, m, a.topColor) : null;
@@ -740,10 +812,11 @@ void main() {
     // Baskets : reconstruites seulement quand le modèle change.
     if (this.shoeStyle !== a.shoeStyle) {
       for (const sh of this.shoes) sh.removeFromParent();
-      this.shoes = addSneakers(this.model!, this.shoeMat, a.shoeStyle ?? 'basket');
+      this.shoes = addSneakers(this.model!, this.body!, this.shoeMat, a.shoeStyle ?? 'basket');
       this.shoeStyle = a.shoeStyle;
     }
-    this.bottomU.uHemY.value = a.bottom === 'short' ? m.kneeY + 0.05 : m.ankleY + 0.045;
+    // Mêmes lignes d'ourlet que les vêtements modélisés (build_clothes.py).
+    this.bottomU.uHemY.value = a.bottom === 'short' ? m.kneeY + 0.05 : m.ankleY + 0.06;
     (this.hairU.uColor.value as THREE.Color).set(a.hairColor);
     const hs = HAIR_SHAPE[a.hairStyle];
     this.hairU.uThick.value = hs.thick;
@@ -1081,7 +1154,7 @@ function buildHairVolume(a: Appearance, model: THREE.Object3D, m: Marks, body: T
 }
 
 /** Baskets en code : semelle claire, tige colorée, accrochées à l'os du pied. */
-function addSneakers(model: THREE.Object3D, upper: THREE.MeshStandardMaterial, style: Appearance['shoeStyle']): THREE.Object3D[] {
+function addSneakers(model: THREE.Object3D, body: THREE.SkinnedMesh, upper: THREE.MeshStandardMaterial, style: Appearance['shoeStyle']): THREE.Object3D[] {
   const sole = new THREE.MeshStandardMaterial({ color: '#f4efe8', roughness: 0.8 });
   const accent = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.6 });
   const outline = (w: number, l: number) => {
@@ -1101,13 +1174,21 @@ function addSneakers(model: THREE.Object3D, upper: THREE.MeshStandardMaterial, s
   };
   const ink = new THREE.MeshBasicMaterial({ color: INK, side: THREE.BackSide });
   const made: THREE.Object3D[] = [];
-  model.updateMatrixWorld(true);
+  // Mesures prises sur la pose de repos (matrices de liaison du squelette), pas sur la pose du moment :
+  // sinon, en changeant de corps en pleine marche ou de dos, la chaussure était mal mesurée (énorme, de travers).
+  const bones = body.skeleton.bones;
+  const rest = (b: THREE.Object3D) => {
+    const i = bones.indexOf(b as THREE.Bone);
+    return i < 0 ? null : new THREE.Matrix4().copy(body.skeleton.boneInverses[i]).invert();
+  };
   for (const s of ['l', 'r']) {
     const foot = model.getObjectByName(`foot_${s}`);
     const toe = model.getObjectByName(`ball_${s}`);
-    if (!foot || !toe) continue;
-    const ankle = foot.getWorldPosition(new THREE.Vector3());
-    const tip = toe.getWorldPosition(new THREE.Vector3());
+    const footRest = foot && rest(foot);
+    const toeRest = toe && rest(toe);
+    if (!foot || !footRest || !toeRest) continue;
+    const ankle = new THREE.Vector3().setFromMatrixPosition(footRest);
+    const tip = new THREE.Vector3().setFromMatrixPosition(toeRest);
     const len = (tip.z - ankle.z) * 1.95, w = len * 0.38;
     const shoe = new THREE.Group();
     // Semelle plus épaisse pour les running, tige haute pour les montantes.
@@ -1143,10 +1224,10 @@ function addSneakers(model: THREE.Object3D, upper: THREE.MeshStandardMaterial, s
       mesh.frustumCulled = edge.frustumCulled = false;
       shoe.add(mesh);
     }
-    shoe.position.set(ankle.x, 0, ankle.z - len * 0.27 + len / 2);
-    model.add(shoe);
-    shoe.updateMatrixWorld(true);
-    foot.attach(shoe);
+    // Place de la chaussure au repos (posée au sol), exprimée dans le repère de l'os du pied.
+    const place = new THREE.Matrix4().makeTranslation(ankle.x, 0, ankle.z - len * 0.27 + len / 2);
+    new THREE.Matrix4().copy(footRest).invert().multiply(place).decompose(shoe.position, shoe.quaternion, shoe.scale);
+    foot.add(shoe);
     made.push(shoe);
   }
   return made;
