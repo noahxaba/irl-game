@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { Appearance } from '../characters/appearance';
-import { StylizedCharacter } from '../characters/stylized';
+import { StylizedCharacter, type Emote } from '../characters/stylized';
 
 /** Cadrages du studio : corps entier, buste, visage. */
 export type Framing = 'corps' | 'buste' | 'visage';
@@ -142,6 +142,7 @@ export class Studio {
     void StylizedCharacter.create(appearance, false).then((rig) => {
       if (!this.alive) return;
       this.rig = rig;
+      rig.idleGestures = false;
       this.height = appearance.height / 1.75;
       this.scene.add(rig.object);
     });
@@ -156,6 +157,11 @@ export class Studio {
   /** Change le cadrage en douceur (visage pour les cheveux, corps pour la tenue…). */
   setFraming(f: Framing): void {
     this.frame = f;
+  }
+
+  /** Fait jouer un geste au personnage (salut, danse, victoire). */
+  emote(kind: Emote): void {
+    this.rig?.playEmote(kind);
   }
 
   /** Remet le personnage de face. */

@@ -30,7 +30,14 @@ export function openCreator(
     const turn = el('button', 'studio-turn', '↺');
     turn.setAttribute('aria-label', 'Remettre de face');
     turn.addEventListener('click', () => studio.resetTurn());
-    overlay.append(studio.element, turn, panel);
+    // Gestes à essayer sur le personnage.
+    const gestures = el('div', 'studio-emotes');
+    for (const [kind, label] of [['salut', '👋 Salut'], ['danse', '🕺 Danse'], ['victoire', '🏆 Victoire']] as const) {
+      const b = el('button', 'studio-emote', label);
+      b.addEventListener('click', () => studio.emote(kind));
+      gestures.append(b);
+    }
+    overlay.append(studio.element, turn, gestures, panel);
     root.append(overlay);
 
     const tabs = el('div', 'creator-tabs');
