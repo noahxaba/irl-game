@@ -139,6 +139,11 @@ panel.style.cssText = 'position:absolute;top:calc(12px + env(safe-area-inset-top
 panel.innerHTML = '<div style="font-size:16px;color:#ffd278">Labo de mouvement</div><div class="lab-speed">0 m/s</div><div style="opacity:.75;font-weight:400;margin-top:4px">Pouce gauche : marcher / courir · pouce droit : tourner la caméra · PC : ZQSD, Maj = marcher</div>';
 hudRoot.append(panel);
 const speedEl = panel.querySelector('.lab-speed')!;
+// Compteur d'images par seconde (moyenne sur une demi-seconde) : la cible est 60, jamais sous 30.
+const fpsEl = document.createElement('div');
+fpsEl.style.cssText = 'margin-top:2px;color:#9ff0c0';
+panel.append(fpsEl);
+let fpsFrames = 0, fpsSince = performance.now();
 let timeScale = 1;
 /** 0 = caméra du jeu, 1 = proche, 2 = de profil (pour juger la démarche), 3 = portrait (face au personnage), 4 = visage. */
 let camMode = 0;
@@ -165,6 +170,14 @@ button(stylized ? 'Modèle : stylisé' : 'Modèle : simple', 112, (b) => {
   const on = b.textContent === 'Modèle : simple';
   b.textContent = '…';
   void useStylized(on).then(() => (b.textContent = on ? 'Modèle : stylisé' : 'Modèle : simple'));
+});
+// Comparaison avant / après : mouvement capturé (clips) ou ancien mouvement 100 % calculé.
+const params = new URLSearchParams(location.search);
+const procedural = params.get('anim') === 'procedural';
+button(procedural ? 'Mouvement : calculé' : 'Mouvement : capturé', 162, () => {
+  if (procedural) params.delete('anim');
+  else params.set('anim', 'procedural');
+  location.search = params.toString();
 });
 if (stylized) {
   void useStylized(true).then(() => {
@@ -237,6 +250,12 @@ function tick(now: number): void {
   const v = player.speed / DISPLAY;
   speedEl.textContent = `${(v * 3.6).toFixed(1).replace('.', ',')} km/h · ${v < 0.15 ? 'repos' : v < 2.1 ? 'marche' : v < 4 ? 'course' : 'sprint'}`;
   renderer.render(scene, camera);
+  fpsFrames++;
+  if (now - fpsSince > 500) {
+    fpsEl.textContent = `${Math.round((fpsFrames * 1000) / (now - fpsSince))} images/s`;
+    fpsFrames = 0;
+    fpsSince = now;
+  }
   requestAnimationFrame(tick);
 }
 requestAnimationFrame(tick);

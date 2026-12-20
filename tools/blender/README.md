@@ -13,3 +13,8 @@ Scripts lancés avec le module Python de Blender (`pip install bpy==5.3.1`).
   forme « muscle » transférée aux vêtements, sans animations). Les targets viennent de
   MPFB 2 (CC0) : `git clone --depth 1 --filter=blob:none --sparse https://github.com/makehumancommunity/mpfb2`
   puis `git sparse-checkout set src/mpfb/data/targets/macrodetails`.
+- `export_moves.py UAL1_Standard.fbx sortie.glb` : garde les clips utiles de la « Universal Animation Library »
+  de Quaternius (CC0 ; copie publique du FBX : github.com/IAFahim/quaternius.universalAnimationLibrary.standard)
+  et les exporte sans maillage. Puis `node tools/anim/slim_moves.mjs sortie.glb public/models/ual_moves.glb`
+  (dans un dossier où `@gltf-transform/core` et `@gltf-transform/functions` sont installés) retire
+  échelles, translations inutiles et clés redondantes (≈ 390 Ko).

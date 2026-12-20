@@ -69,6 +69,7 @@ export class SkeletonDriver {
   /** Axe local de flexion des doigts (dépend du squelette). */
   curlAxis = new THREE.Vector3(1, 0, 0);
   private restHipLocal = new THREE.Vector3();
+  private restAnkle = 0.08;
 
   /** Renvoie null si le squelette n'a pas les os attendus. */
   static tryCreate(model: THREE.Object3D, character: THREE.Object3D, map: BoneMap = MAKEHUMAN_BONES): SkeletonDriver | null {
@@ -124,6 +125,7 @@ export class SkeletonDriver {
     this.scale = hip.y / BODY.restHip;
     this.restHipLocal.copy(this.root.getWorldPosition(_v2));
     for (const leg of this.legs) this.footRest.push(leg.end.getWorldQuaternion(new THREE.Quaternion()));
+    this.restAnkle = this.legs[0].end.getWorldPosition(_v3).y;
     c.position.copy(saved.p);
     c.quaternion.copy(saved.q);
     c.scale.copy(saved.s);
@@ -151,6 +153,79 @@ export class SkeletonDriver {
     const cur = child.getWorldPosition(_v4).sub(a).normalize();
     const q = new THREE.Quaternion().setFromUnitVectors(cur, dirWorld.clone().normalize());
     this.rotateWorld(bone, q);
+  }
+
+  /** Pose actuelle de tous les os (pour fondre deux sources de mouvement). */
+  snapshot(out: { q: THREE.Quaternion; p: THREE.Vector3 }[] = []): { q: THREE.Quaternion; p: THREE.Vector3 }[] {
+    let i = 0;
+    for (const b of this.rest.keys()) {
+      const s = out[i] ?? (out[i] = { q: new THREE.Quaternion(), p: new THREE.Vector3() });
+      s.q.copy(b.quaternion);
+      s.p.copy(b.position);
+      i++;
+    }
+    return out;
+  }
+
+  /** Mélange la pose actuelle avec une pose enregistrée : w = 1 garde la pose actuelle, 0 reprend l'enregistrée. */
+  blendWith(saved: { q: THREE.Quaternion; p: THREE.Vector3 }[], w: number): void {
+    let i = 0;
+    for (const b of this.rest.keys()) {
+      const s = saved[i++];
+      b.quaternion.slerp(s.q, 1 - w);
+      b.position.lerpVectors(s.p, b.position, w);
+    }
+  }
+
+  /**
+   * Ajoute par-dessus la pose actuelle (venue des clips capturés) : buste penché en accélérant,
+   * tête et épaules tournées vers le virage. Angles en radians, repère du personnage.
+   */
+  addLean(spinePitch: number, spineYaw: number, headYaw: number): void {
+    this.character.updateMatrixWorld(true);
+    const n = this.spine.length;
+    const spineQ = new THREE.Quaternion().setFromEuler(_e.set(spinePitch / n, spineYaw / n, 0, 'YXZ'));
+    const w = new THREE.Quaternion();
+    for (const b of this.spine) this.rotateWorld(b, this.charToWorld(spineQ, w));
+    const headQ = new THREE.Quaternion().setFromEuler(_e.set(0, headYaw / 2, 0, 'YXZ'));
+    this.rotateWorld(this.neck, this.charToWorld(headQ, w));
+    this.rotateWorld(this.head, this.charToWorld(headQ, w));
+  }
+
+  /** Hauteur de la cheville au repos, dans le repère du personnage. */
+  get restAnkleY(): number {
+    return this.restAnkle;
+  }
+
+  /** Position monde de la cheville (0 = gauche, 1 = droite). */
+  ankleWorld(i: number, out: THREE.Vector3): THREE.Vector3 {
+    return this.legs[i].end.getWorldPosition(out);
+  }
+
+  /**
+   * Cinématique inverse d'une jambe vers une position monde de la cheville, genou vers l'avant,
+   * en gardant l'orientation actuelle du pied (le déroulé du pas vient du clip).
+   */
+  solveLeg(i: number, target: THREE.Vector3): void {
+    const { upper, lower, end } = this.legs[i];
+    const footW = end.getWorldQuaternion(new THREE.Quaternion());
+    const H = upper.getWorldPosition(new THREE.Vector3());
+    const K = lower.getWorldPosition(new THREE.Vector3());
+    const A = end.getWorldPosition(new THREE.Vector3());
+    const l1 = H.distanceTo(K), l2 = K.distanceTo(A);
+    const toT = target.clone().sub(H);
+    const d = THREE.MathUtils.clamp(toT.length(), Math.abs(l1 - l2) + 1e-3, l1 + l2 - 1e-4);
+    const dir = toT.normalize();
+    // Plan du genou : celui de la pose actuelle (le genou garde sa direction).
+    const bend = K.clone().sub(H).sub(dir.clone().multiplyScalar(K.clone().sub(H).dot(dir)));
+    const pole = bend.lengthSq() > 1e-8 ? bend.normalize() : new THREE.Vector3(0, 0, 1).applyQuaternion(this.character.getWorldQuaternion(_q1));
+    const cosA = THREE.MathUtils.clamp((l1 * l1 + d * d - l2 * l2) / (2 * l1 * d), -1, 1);
+    const sinA = Math.sqrt(1 - cosA * cosA);
+    this.aim(upper, lower, dir.clone().multiplyScalar(cosA).add(pole.multiplyScalar(sinA)));
+    const K2 = lower.getWorldPosition(new THREE.Vector3());
+    this.aim(lower, end, H.clone().add(dir.multiplyScalar(d)).sub(K2));
+    end.quaternion.copy(end.parent!.getWorldQuaternion(_q2).invert().multiply(footW));
+    end.updateMatrixWorld(true);
   }
 
   apply(p: GaitPose): void {
