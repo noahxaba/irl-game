@@ -126,7 +126,7 @@ export class RoadNetwork implements Navigator {
       const g = f.geometry;
       const polygons = g.type === 'Polygon' ? [g.coordinates] : g.type === 'MultiPolygon' ? g.coordinates : [];
       for (const poly of polygons) {
-        const rings = poly.map(ring => {
+        const rings = (poly as number[][][]).map(ring => {
           const pts = ring.map(local);
           let minX=Infinity,minZ=Infinity,maxX=-Infinity,maxZ=-Infinity;
           for (const [x,z] of pts) {
