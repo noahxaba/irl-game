@@ -31,8 +31,13 @@ export type Desire = { heading: number; push: number };
 
 const TAP_MS = 230;
 const TAP_SLOP = 12;
-const HOLD_RUN = 0.9;
-const PATH_RUN = 0.8;
+/** Appui long : course, puis sprint quand on garde le doigt (montée en allure naturelle). */
+const HOLD_RUN = 0.8;
+const HOLD_SPRINT_AFTER = 0.9;
+/** Trajet après un toucher : course rapide, sprint sur les longues lignes droites. */
+const PATH_RUN = 0.86;
+
+const speedOf = (a: LngLat | null, b: LngLat, dt: number) => (a && dt > 0 ? distanceMeters(a, b) / dt : 0);
 
 export class TouchControls {
   yaw = 0;
@@ -59,6 +64,7 @@ export class TouchControls {
   private path: LngLat[] = [];
   private stuck = 0;
   private lastDist = Infinity;
+  private lastPos: LngLat | null = null;
   private keyCombo = '';
   private keyHeading = 0;
   private running = false;
@@ -202,6 +208,7 @@ export class TouchControls {
     if (!this.path.length) this.path = [target];
     this.stuck = 0;
     this.lastDist = Infinity;
+    this.lastPos = null;
     this.world.showTarget?.(this.path[this.path.length - 1]);
   }
 
@@ -230,24 +237,56 @@ export class TouchControls {
       return { heading: this.keyHeading, push: k.has('shift') ? 0.46 : 1 };
     }
     this.keyCombo = '';
-    if (this.holdHeading !== null) return { heading: this.holdHeading, push: this.holdPush };
+    if (this.holdHeading !== null) {
+      // Plus on garde le doigt, plus on accélère : course, puis sprint au bout d'une seconde environ.
+      const held = this.first ? (performance.now() - this.first.t) / 1000 : 0;
+      const ramp = this.holdPush < HOLD_RUN ? this.holdPush : HOLD_RUN + 0.2 * Math.min(1, Math.max(0, held - 0.3) / HOLD_SPRINT_AFTER);
+      return { heading: this.holdHeading, push: ramp };
+    }
     if (this.running) return { heading, push: 0.8 };
     while (this.path.length) {
       const next = this.path[0];
       const d = distanceMeters(position, next);
       const lastPoint = this.path.length === 1;
-      if (d < (lastPoint ? 0.6 : 2)) { this.path.shift(); this.lastDist = Infinity; this.stuck = 0; continue; }
+      // Lancé, on coupe un peu les angles au lieu de piler sur chaque point.
+      if (d < (lastPoint ? 0.6 : Math.min(6, 2 + speedOf(this.lastPos, position, dt) * 0.3))) { this.path.shift(); this.lastDist = Infinity; this.stuck = 0; continue; }
       // Bloqué contre un obstacle : on abandonne au lieu de piétiner.
       if (d > this.lastDist - 0.02) this.stuck += dt; else this.stuck = 0;
       this.lastDist = d;
       if (this.stuck > 1.2) break;
       this.travelBearing = this.lookAhead(position, 12);
-      // Ralentir en arrivant.
-      const push = lastPoint ? Math.min(PATH_RUN, 0.2 + d / 8) : PATH_RUN;
+      // Ralentir en arrivant, et avant un virage serré ; sprinter sur une longue ligne droite.
+      const straight = this.straightAhead(position);
+      const push = lastPoint ? Math.min(PATH_RUN, 0.2 + d / 10) : straight > 40 ? 0.96 : straight < 8 && this.sharpTurnNext() ? 0.72 : PATH_RUN;
+      this.lastPos = position;
       return { heading: bearingDeg(position, next), push };
     }
     this.clearPath();
     return null;
+  }
+
+  /** Distance en ligne droite avant le prochain virage marqué (plus de 35°). */
+  private straightAhead(position: LngLat): number {
+    let from = position, total = 0, dir: number | null = null;
+    for (const q of this.path) {
+      const d = distanceMeters(from, q);
+      if (d < 0.5) { from = q; continue; }
+      const b = bearingDeg(from, q);
+      if (dir !== null && Math.abs(((b - dir + 540) % 360) - 180) > 35) break;
+      dir ??= b;
+      total += d;
+      from = q;
+    }
+    return total;
+  }
+
+  /** Le prochain point de l'itinéraire est-il un virage serré (plus de 60°) ? */
+  private sharpTurnNext(): boolean {
+    const [a, b] = this.path;
+    if (!a || !b) return false;
+    const here = this.lastPos ?? a;
+    const t = Math.abs(((bearingDeg(a, b) - bearingDeg(here, a) + 540) % 360) - 180);
+    return t > 60;
   }
 
   /** Cap vers le point de l'itinéraire situé `ahead` mètres plus loin : la caméra anticipe les virages. */
