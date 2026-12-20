@@ -6,6 +6,8 @@ import { DEFAULT_APPEARANCE, type Appearance } from './appearance';
 import { Gait, type GaitPose } from './gait';
 import { INK, type CharacterRig } from './rig';
 import { MANNEQUIN_BONES, SkeletonDriver } from './skeletonDriver';
+import { loadMoves, moveSetFor, MocapAnimator } from './mocap';
+import { FootLock } from './footLock';
 
 /**
  * Personnage stylisé (rendu cartoon lisse) pour le joueur ET tous les PNJ.
@@ -16,7 +18,8 @@ import { MANNEQUIN_BONES, SkeletonDriver } from './skeletonDriver';
  *   sweat, pantalon, short), couleurs unies ;
  * - cheveux = coque du crâne (rasé, court, bouclé, afro) + mèches modelées (queue, long) ;
  * - barbe peinte ou en volume, baskets accrochées aux pieds, fin contour encré.
- * Les mouvements viennent du moteur de démarche (gait.ts) via skeletonDriver.ts.
+ * Les mouvements viennent de clips capturés (mocap.ts), corrigés par le moteur de démarche (gait.ts) :
+ * buste penché en accélérant, regard dans les virages. ?anim=procedural = ancien mouvement 100 % calculé.
  */
 
 const BASES = { m: './models/ubc_male.glb', f: './models/ubc_female.glb' } as const;
@@ -38,11 +41,18 @@ function loadBase(sex: Sex): Promise<THREE.Group> {
 }
 
 const ready = new Map<Sex, THREE.Group>();
-/** Charge les deux corps de base (une fois) ; ensuite les personnages se créent sans attendre. */
+const PROCEDURAL = typeof location !== 'undefined' && new URLSearchParams(location.search).get('anim') === 'procedural';
+let moves: Awaited<ReturnType<typeof loadMoves>> | null = null;
+/** Charge les deux corps de base et les clips de mouvement (une fois) ; ensuite les personnages se créent sans attendre. */
 export async function preloadStylized(): Promise<void> {
-  const [m, f] = await Promise.all([loadBase('m'), loadBase('f')]);
+  const [m, f, mv] = await Promise.all([
+    loadBase('m'),
+    loadBase('f'),
+    PROCEDURAL ? null : loadMoves().catch((e) => (console.warn('Clips de mouvement indisponibles', e), null)),
+  ]);
   ready.set('m', m);
   ready.set('f', f);
+  moves = mv;
 }
 export function stylizedReady(): boolean {
   return ready.size === 2;
@@ -203,6 +213,14 @@ export class StylizedCharacter implements CharacterRig {
   readonly object = new THREE.Group();
   private model: THREE.Object3D | null = null;
   private driver: SkeletonDriver | null = null;
+  private mocap: MocapAnimator | null = null;
+  private feet: FootLock | null = null;
+  /** Poids du geste calculé en cours (salut, victoire…) par-dessus les clips. */
+  private procW = 0;
+  private savedPose: { q: THREE.Quaternion; p: THREE.Vector3 }[] = [];
+  private lastSpeed = 0;
+  private lean = 0;
+  private look = 0;
   private readonly gait = new Gait();
   private lastYaw: number | null = null;
   private sex: Sex | null = null;
@@ -535,6 +553,9 @@ void main() {`)
     if (this.withRing) this.object.add(groundRing());
     this.driver = SkeletonDriver.tryCreate(model, this.object, MANNEQUIN_BONES);
     if (this.driver) this.driver.curlAxis.set(0, 0, 1);
+    this.mocap?.dispose();
+    this.mocap = moves && this.driver ? new MocapAnimator(model, moveSetFor(moves, base)) : null;
+    this.feet = this.mocap && this.driver ? new FootLock(this.object, this.driver) : null;
     this.extraHair = null;
     this.style(a, mk);
   }
@@ -632,6 +653,13 @@ void main() {`)
 
   /** Lance un geste ; il s'arrête tout seul, ou dès que le personnage se déplace. */
   playEmote(kind: Emote): void {
+    // La danse est un vrai mouvement capturé quand les clips sont chargés.
+    if (kind === 'danse' && this.mocap) {
+      this.emoteKind = null;
+      this.mocap.playEmote('danse');
+      return;
+    }
+    this.mocap?.stopEmote();
     this.emoteKind = kind;
     this.emoteT = 0;
   }
@@ -644,6 +672,7 @@ void main() {`)
       this.playEmote(Math.random() < 0.6 ? 'regard' : 'etirement');
       this.idleT = 0;
     }
+    this.procW = 0;
     if (!this.emoteKind) return base;
     if (!still) {
       this.emoteKind = null;
@@ -657,6 +686,7 @@ void main() {`)
       return base;
     }
     const w = Math.min(1, t / 0.3, (len - t) / 0.35);
+    this.procW = w;
     const p: GaitPose = { ...base, legs: base.legs, arms: [{ ...base.arms[0] }, { ...base.arms[1] }] };
     const mixArm = (i: 0 | 1, pitch: number, roll: number, elbow: number, twist = 0) => {
       const a = p.arms[i];
@@ -728,7 +758,33 @@ void main() {`)
     let dYaw = this.lastYaw === null ? 0 : yaw - this.lastYaw;
     dYaw = Math.atan2(Math.sin(dYaw), Math.cos(dYaw));
     this.lastYaw = yaw;
-    if (dt > 0) this.driver.apply(this.gesture(this.gait.update(dt, speed, dYaw), dt, speed));
+    if (dt <= 0) return;
+    const pose = this.gesture(this.gait.update(dt, speed, dYaw), dt, speed);
+    if (!this.mocap) {
+      this.driver.apply(pose);
+      return;
+    }
+    // Clips capturés, à la vitesse du modèle (agrandi ou réduit selon la taille choisie).
+    const h = this.model!.scale.y;
+    this.mocap.update(dt, speed / h);
+    // Corrections calculées : buste penché en accélérant, en arrière en freinant ; tête dans le virage.
+    const accel = (speed - this.lastSpeed) / dt;
+    this.lastSpeed = speed;
+    const k = 1 - Math.exp(-6 * dt);
+    this.lean += (THREE.MathUtils.clamp(accel * 0.035, -0.18, 0.16) - this.lean) * k;
+    this.look += (THREE.MathUtils.clamp((dYaw / dt) * 0.18, -0.5, 0.5) - this.look) * k;
+    this.driver.addLean(this.lean, this.look * 0.3, this.look);
+    this.feet?.update(dt, speed);
+    // Geste calculé (salut, victoire, regard…) fondu par-dessus.
+    if (this.procW > 0) {
+      this.driver.snapshot(this.savedPose);
+      this.driver.apply(pose);
+      this.driver.blendWith(this.savedPose, this.procW);
+    }
+  }
+
+  dispose(): void {
+    this.mocap?.dispose();
   }
 }
 
