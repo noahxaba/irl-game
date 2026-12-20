@@ -3,8 +3,10 @@ import { bearingDeg, distanceMeters, type LngLat } from '../core/geo';
 /**
  * Déplacement sans joystick.
  * - Toucher la carte (appui bref) : le personnage s'y rend en suivant les rues.
- * - Garder le doigt appuyé : il avance vers le doigt, et continue tant que le doigt reste posé.
- *   La caméra passe aussitôt derrière lui ; on tourne ensuite en glissant le doigt à gauche ou à droite.
+ * - Poser le doigt n'importe où puis le faire glisser : stick flottant invisible. On glisse dans la direction
+ *   voulue telle qu'on la voit à l'écran (haut = devant, bas = vers soi, donc demi-tour immédiat).
+ *   Petit glissement = marche, grand = course, puis sprint si on reste à fond. Le stick suit le doigt s'il s'éloigne trop.
+ *   La caméra suit en retard et en douceur (voir FollowCamera.orient), comme dans les jeux à la 3e personne.
  * - Deux doigts : pincer pour zoomer, tourner pour pivoter la vue.
  * Clavier (ZQSD / flèches) et clic droit pour regarder restent disponibles sur ordinateur.
  */
@@ -36,12 +38,10 @@ const HOLD_SPRINT_AFTER = 0.9;
 /** Trajet après un toucher : course rapide, sprint sur les longues lignes droites. */
 const PATH_RUN = 0.86;
 
-/** Glisser de 1 px tourne de 0,5° ; au-delà de 150 px on continue de tourner (jusqu'à 1,2°/s par px en plus). */
-const STEER_DEG_PER_PX = 0.5;
-const STEER_EDGE = 150;
-const STEER_KEEP = 1.2;
-let lastTick = performance.now();
-const dt = () => { const now = performance.now(), d = Math.min(0.1, (now - lastTick) / 1000); lastTick = now; return d; };
+/** Stick flottant : zone morte, course à pleine poussée, et distance max avant que la base suive le doigt (px). */
+const STICK_DEAD = 10;
+const STICK_FULL = 64;
+const STICK_FOLLOW = 90;
 
 const speedOf = (a: LngLat | null, b: LngLat, dt: number) => (a && dt > 0 ? distanceMeters(a, b) / dt : 0);
 
@@ -50,10 +50,8 @@ export class TouchControls {
   tilt = 0;
   zoom = 0;
   recenter = false;
-  /** Doigt posé qui dirige le personnage : la caméra ne pivote pas pendant ce temps. */
-  get steering(): boolean { return this.holdHeading !== null || (this.first?.hold ?? false); }
-  /** Cap voulu pendant un appui long (la caméra se cale dessus). */
-  get steerHeading(): number | null { return this.holdHeading; }
+  /** Doigt posé qui dirige le personnage avec le stick flottant. */
+  get steering(): boolean { return this.stick !== null; }
   /** Cap à viser pour la caméra pendant un trajet : un point situé un peu plus loin sur l'itinéraire. */
   travelBearing: number | null = null;
   /** Deux doigts posés (ou clic droit) : l'utilisateur règle la vue lui-même. */
@@ -65,26 +63,22 @@ export class TouchControls {
   private lookId: number | null = null;
   private lookX = 0;
   private lookY = 0;
-  /** Cap figé pendant un appui long. */
-  private holdHeading: number | null = null;
-  private holdPush = HOLD_RUN;
-  /** Cap de référence du volant et position du doigt qui lui correspond. */
-  private holdBase: number | null = null;
-  private anchorX = 0;
+  /** Stick flottant : base (là où le doigt s'est posé), poussée actuelle (-1..1, y vers le haut) et moment de la pleine poussée. */
+  private stick: { bx: number; by: number; x: number; y: number; fullSince: number | null } | null = null;
   /** Itinéraire en cours après un toucher. */
   private path: LngLat[] = [];
   private stuck = 0;
   private lastDist = Infinity;
   private lastPos: LngLat | null = null;
-  private keyCombo = '';
-  private keyHeading = 0;
   private running = false;
   private run = document.createElement('button');
   private finger = document.createElement('div');
+  private knob = document.createElement('div');
 
   constructor(surface: HTMLElement, hud: HTMLElement, private readonly world: TouchWorld) {
     this.finger.className = 'touch-finger';
-    hud.append(this.finger);
+    this.knob.className = 'touch-finger knob';
+    hud.append(this.finger, this.knob);
     this.run.className = 'view-reset';
     this.run.style.top = 'calc(156px + env(safe-area-inset-top))';
     this.run.style.fontSize = '12px';
@@ -133,6 +127,7 @@ export class TouchControls {
       if (!a || e.pointerId !== a.id) return;
       a.x = e.clientX; a.y = e.clientY;
       if (!a.hold && Math.hypot(a.x - a.sx, a.y - a.sy) > TAP_SLOP) this.startHold();
+      if (a.hold) this.moveStick(a.x, a.y);
     });
     const end = (e: PointerEvent) => {
       if (e.pointerId === this.lookId) { this.lookId = null; return; }
@@ -159,12 +154,10 @@ export class TouchControls {
     document.addEventListener('visibilitychange', () => this.reset());
   }
 
-  /** Un appui qui dure devient un appui long, même sans bouger. */
+  /** Un appui qui dure devient un appui long (stick posé, en attente d'un glissement). */
   tick(): void {
     const a = this.first;
-    if (!a?.hold) dt();
     if (a && !a.hold && !this.second && performance.now() - a.t > TAP_MS) this.startHold();
-    else if (a?.hold && !this.second) this.steerHold(a.x, dt());
   }
 
   private setRunning(on: boolean): void {
@@ -176,57 +169,47 @@ export class TouchControls {
   }
 
   private startHold(): void {
-    if (!this.first) return;
-    this.first.hold = true;
+    const a = this.first;
+    if (!a) return;
+    a.hold = true;
     this.setRunning(false);
     this.clearPath();
-    this.aimHold();
-  }
-
-  /**
-   * Direction relative pendant l'appui : la caméra passe derrière le personnage, donc on ne vise plus
-   * un point de l'écran (il tournerait avec elle). Glisser à droite tourne à droite, à gauche tourne à gauche.
-   * Doigt gardé loin sur le côté : on continue de tourner, comme un volant braqué.
-   */
-  private steerHold(x: number, dt: number): void {
-    const a = this.first;
-    if (!a || this.holdBase === null) return;
-    this.finger.style.transform = `translate(${a.x}px,${a.y}px) translate(-50%,-50%)`;
-    const dx = x - this.anchorX;
-    const over = Math.max(0, Math.abs(dx) - STEER_EDGE);
-    this.holdBase = (this.holdBase + Math.sign(dx) * over * STEER_KEEP * dt + 360) % 360;
-    const offset = Math.sign(dx) * Math.min(Math.abs(dx), STEER_EDGE) * STEER_DEG_PER_PX;
-    this.holdHeading = (this.holdBase + offset + 360) % 360;
-  }
-
-  /** Direction de départ d'un appui long : vers le point de la carte sous le doigt. */
-  private aimHold(): void {
-    const a = this.first;
-    if (!a || this.second) return;
-    this.finger.style.transform = `translate(${a.x}px,${a.y}px) translate(-50%,-50%)`;
+    this.stick = { bx: a.sx, by: a.sy, x: 0, y: 0, fullSince: null };
+    this.place(this.finger, a.sx, a.sy);
     this.finger.classList.add('show');
-    const here = this.world.player();
-    const p = this.world.pick(a.x, a.y);
-    if (p && distanceMeters(here, p) > 1.2) {
-      this.holdHeading = bearingDeg(here, p);
-      // Doigt tout près du personnage à l'écran : marche ; plus loin : course.
-      const s = this.world.screen?.(here);
-      this.holdPush = s && Math.hypot(a.x - s.x, a.y - s.y) < 70 ? 0.45 : HOLD_RUN;
-    } else if (!p) {
-      // Sans carte (labo) : direction depuis le bas-centre de l'écran.
-      const dx = a.x - innerWidth / 2, dy = a.y - innerHeight * 0.62;
-      if (Math.hypot(dx, dy) > 20) this.holdHeading = (this.world.bearing() + (Math.atan2(dx, -dy) * 180) / Math.PI + 360) % 360;
-      this.holdPush = HOLD_RUN;
+    this.moveStick(a.x, a.y);
+  }
+
+  private place(el: HTMLElement, x: number, y: number): void {
+    el.style.transform = `translate(${x}px,${y}px) translate(-50%,-50%)`;
+  }
+
+  /** Le doigt bouge : nouvelle poussée. Si le doigt s'éloigne trop, la base le suit. */
+  private moveStick(x: number, y: number): void {
+    const st = this.stick;
+    if (!st || this.second) return;
+    let dx = x - st.bx, dy = y - st.by;
+    const r = Math.hypot(dx, dy);
+    if (r > STICK_FOLLOW) {
+      st.bx = x - (dx / r) * STICK_FOLLOW;
+      st.by = y - (dy / r) * STICK_FOLLOW;
+      dx = x - st.bx; dy = y - st.by;
+      this.place(this.finger, st.bx, st.by);
     }
-    // Point de départ du volant : la suite se dirige en glissant le doigt.
-    this.holdBase = this.holdHeading;
-    this.anchorX = a.x;
+    const d = Math.hypot(dx, dy);
+    const power = Math.max(0, Math.min(1, (d - STICK_DEAD) / (STICK_FULL - STICK_DEAD)));
+    st.x = d > 0 ? (dx / d) * power : 0;
+    st.y = d > 0 ? (-dy / d) * power : 0;
+    if (power >= 1) st.fullSince ??= performance.now();
+    else st.fullSince = null;
+    this.place(this.knob, x, y);
+    this.knob.classList.toggle('show', d > STICK_DEAD);
   }
 
   private stopHold(): void {
-    this.holdHeading = null;
-    this.holdBase = null;
+    this.stick = null;
     this.finger.classList.remove('show');
+    this.knob.classList.remove('show');
   }
 
   private goTo(x: number, y: number): void {
@@ -258,20 +241,19 @@ export class TouchControls {
     if (k.has('q') || k.has('a') || k.has('arrowleft')) x--;
     if (k.has('d') || k.has('arrowright')) x++;
     if (x || y) {
-      // Cap figé tant que les mêmes touches restent appuyées : la caméra qui pivote ne le fait pas tourner en rond.
-      const combo = x + ',' + y;
-      if (combo !== this.keyCombo) {
-        this.keyCombo = combo;
-        this.keyHeading = (cameraBearing + (Math.atan2(x, y) * 180) / Math.PI + 360) % 360;
-      }
-      return { heading: this.keyHeading, push: k.has('shift') ? 0.46 : 1 };
+      // Comme le stick : direction relative à la caméra, relue à chaque image.
+      return { heading: (cameraBearing + (Math.atan2(x, y) * 180) / Math.PI + 360) % 360, push: k.has('shift') ? 0.46 : 1 };
     }
-    this.keyCombo = '';
-    if (this.holdHeading !== null) {
-      // Plus on garde le doigt, plus on accélère : course, puis sprint au bout d'une seconde environ.
-      const held = this.first ? (performance.now() - this.first.t) / 1000 : 0;
-      const ramp = this.holdPush < HOLD_RUN ? this.holdPush : HOLD_RUN + 0.2 * Math.min(1, Math.max(0, held - 0.3) / HOLD_SPRINT_AFTER);
-      return { heading: this.holdHeading, push: ramp };
+    const st = this.stick;
+    if (st) {
+      // Direction lue par rapport à la caméra, à chaque image : haut = devant, bas = demi-tour vers soi.
+      const p = Math.hypot(st.x, st.y);
+      if (p <= 0) return null;
+      const heading = (cameraBearing + (Math.atan2(st.x, st.y) * 180) / Math.PI + 360) % 360;
+      // Marche puis course selon la poussée ; à fond, le sprint monte en une seconde environ.
+      const held = st.fullSince === null ? 0 : (performance.now() - st.fullSince) / 1000;
+      const push = p < 1 ? 0.25 + 0.55 * p : HOLD_RUN + 0.2 * Math.min(1, held / HOLD_SPRINT_AFTER);
+      return { heading, push };
     }
     if (this.running) return { heading, push: 0.8 };
     while (this.path.length) {

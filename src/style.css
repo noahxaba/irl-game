@@ -59,6 +59,9 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #f3c6d3; col
 .touch-finger { position: fixed; left: 0; top: 0; width: 54px; height: 54px; border-radius: 50%; pointer-events: none !important;
   border: 2px solid #ffffffc0; background: #ffe0a233; opacity: 0; transition: opacity 0.12s; z-index: 5; }
 .touch-finger.show { opacity: 1; }
+/* Stick flottant : base discrète là où le doigt s'est posé, pastille sous le doigt. N'apparaît que pendant le glissement. */
+.touch-finger:not(.knob) { width: 96px; height: 96px; border: 2px solid #ffffff80; background: #11263626; }
+.touch-finger.knob { width: 40px; height: 40px; border: 0; background: #ffe0a2cc; }
 .move-target { width: 26px; height: 26px; border-radius: 50%; border: 3px solid #ffd278; background: #ffd27840;
   box-shadow: 0 0 0 0 #ffd278aa; animation: pulse-target 1.2s infinite; pointer-events: none; }
 @keyframes pulse-target { 0% { box-shadow: 0 0 0 0 #ffd278aa; } 100% { box-shadow: 0 0 0 18px #ffd27800; } }
