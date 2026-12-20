@@ -311,7 +311,19 @@ if (vA.w < 0.5) {
     vec3 shutterCol = mix(vec3(.046,.16,.17), vec3(.36,.14,.08), step(0.5, fract(seed * 0.173)));
     shutterCol *= 0.94 + 0.06 * mix(0.0, smoothstep(0.35, 0.65, fract(y * 7.0)) * 2.0 - 1.0, aa(y * 7.0));
     col = mix(col, shutterCol, shutters);
-    col = mix(col, lit ? litCol : glassDark, win);
+    // Recessed sash, reflected sky, plaster reveal and projecting sill.
+    float reveal = box(f,vec2(.325,.206),vec2(.675,.83),w);
+    float sill = box(f,vec2(.30,.18),vec2(.70,.233),w);
+    float shade = box(f,vec2(.31,.123),vec2(.72,.18),w);
+    float frameV = 1.0-smoothstep(.008,.015+w.x,abs(f.x-.5));
+    float frameH = 1.0-smoothstep(.008,.016+w.y,abs(f.y-.60));
+    vec3 pane = lit ? litCol : glassDark;
+    pane *= .54+.46*smoothstep(.0,.08,min(f.x-.35,.8-f.y));
+    pane = mix(pane,vec3(.62,.67,.64),max(frameH,frameV)*detail*.83);
+    col = mix(col,wall*.52,reveal);
+    col = mix(col,pane,win);
+    col = mix(col,vec3(.87,.83,.72),sill);
+    col *= 1.0-.28*shade;
     winGlow += lit ? litCol * 0.55 * win : vec3(0.0);
     col = mix(col, wall * 0.8, box(f, vec2(-0.1, -0.02), vec2(1.1, 0.04), w));
   } else {
@@ -358,11 +370,17 @@ if (vA.w < 0.5) {
   }
 } else {
   // Toit : légère variation en grandes dalles, qui s'efface au loin.
-  vec2 c = vA.xy / 3.0;
+  vec2 c = vA.xy / vec2(.84,3.8);
   vec2 w = fwidth(c);
   float detail = 1.0 - smoothstep(0.06, 0.16, max(w.x, w.y));
   float tile = hash12(floor(c) + vC.w);
-  diffuseColor.rgb *= 1.0 + (tile - 0.5) * 0.08 * detail;
+  // Standing seams with a light lip. Fade before subpixel sampling.
+  vec2 phase = fract(c);
+  float relief = smoothstep(.91-w.x,.91+w.x+.001,phase.x)
+               - smoothstep(.972-w.x,.972+w.x+.001,phase.x);
+  float rib = 1.0-smoothstep(.012,.036+w.x,phase.x);
+  float joint = 1.0-smoothstep(.003,.009+w.y,phase.y);
+  diffuseColor.rgb *= 1.0 + detail*((tile-.5)*.11+.17*relief-.28*rib-.17*joint);
 }
 `;
 

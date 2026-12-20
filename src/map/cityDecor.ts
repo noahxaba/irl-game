@@ -110,9 +110,11 @@ class Kind {
     if(!reach && !this.hidden.size)return;
     if(px===this.lastX && pz===this.lastZ && fx===this.lastFx && fz===this.lastFz && reach===this.lastReach)return;
     this.lastX=px; this.lastZ=pz; this.lastFx=fx; this.lastFz=fz; this.lastReach=reach;
+    const limit=reach*reach+12;
     for(let i=0;i<this.count;i++){
       const m=this.matrices[i];
       const dx=m.elements[12]-px, dz=m.elements[14]-pz;
+      if(dx*dx+dz*dz>limit && (!this.hidden.size || !this.hidden.has(i))) continue;
       const back=-(dx*fx+dz*fz);
       const hide=reach>0 && back>-.6 && back<reach && Math.abs(dx*fz-dz*fx)<3.2;
       if(hide===this.hidden.has(i)) continue;
@@ -162,7 +164,10 @@ function roundTreeKind(): Kind {
     const colors:number[]=[];
     for(let n=0;n<p.count;n++){
       const light=.48+.105*(p.getY(n)-2.5)+.12*rand(i*39+Math.floor(n/3));
-      colors.push(light,light*.99,light*.87);
+      // Vary leaf colour between the core and outer crown.
+      const sun=Math.min(1,Math.hypot(p.getX(n),p.getZ(n))*.32);
+      const leaf=light*(.84+.32*sun);
+      colors.push(leaf*(.84+.35*sun),leaf,leaf*(1.02-.27*sun));
     }
     ball.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
     foliage.push(ball);
