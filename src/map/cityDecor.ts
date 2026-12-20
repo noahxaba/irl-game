@@ -7,7 +7,7 @@ import type { CustomLayerInterface, Map as MlMap } from 'maplibre-gl';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { distanceMeters, type LngLat } from '../core/geo';
-import { buildingView, buildingGeometry, buildingMaterial, type BuildingHint, type Footprint } from './buildings';
+import { buildingView, buildingGeometry, buildingMaterial, hasPitchedRoof, type BuildingHint, type Footprint } from './buildings';
 
 /**
  * Mobilier urbain en 3D autour du joueur : arbres (parcs, grandes avenues) et lampadaires.
@@ -554,7 +554,7 @@ export class CityDecorLayer implements CustomLayerInterface {
         footprints.push(fp);
         // Objets sur le toit (climatisation, cheminées) pour les immeubles assez grands.
         const area = (r.maxX - r.minX) * (r.maxZ - r.minZ);
-        if (area > 60 && near([r.minX, r.minZ], 100)) {
+        if (area > 60 && near([r.minX, r.minZ], 100) && !hasPitchedRoof(fp)) {
           const nProps = Math.min(4, Math.floor(area / 120) + 1);
           for (let i = 0; i < nProps; i++) {
             const px = r.minX + (r.maxX - r.minX) * (0.2 + 0.6 * rand(seed + i * 3));

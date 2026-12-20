@@ -138,6 +138,168 @@ const clean = (r: Array<[number, number]>) => {
   return ring;
 };
 
+type Ring2 = { ring: Array<[number, number]>; normals: Array<[number, number]>; outer: boolean };
+const ringCache = new WeakMap<Footprint, Ring2[]>();
+
+/** Contours nettoyés (sans points doublés) et normale extérieure de chaque pan de mur. */
+function ringsOf(b: Footprint): Ring2[] {
+  const known = ringCache.get(b);
+  if (known) return known;
+  const out: Ring2[] = [];
+  [b.outer, ...b.holes].forEach((raw, ri) => {
+    const ring: Array<[number, number]> = [];
+    for (const p of clean(raw)) {
+      const last = ring[ring.length - 1];
+      if (!last || Math.hypot(p[0] - last[0], p[1] - last[1]) >= 0.05) ring.push(p);
+    }
+    while (ring.length > 1 && Math.hypot(ring[0][0] - ring[ring.length - 1][0], ring[0][1] - ring[ring.length - 1][1]) < 0.05) ring.pop();
+    if (ring.length < 3) return;
+    if (ri > 0 && out.length === 0) return;
+    const normals = ring.map(([ax, az], i): [number, number] => {
+      const [bx, bz] = ring[(i + 1) % ring.length];
+      const len = Math.hypot(bx - ax, bz - az);
+      let nx = (bz - az) / len, nz = -(bx - ax) / len;
+      // La normale doit sortir du bâtiment : vers l'extérieur du contour, vers l'intérieur d'une cour.
+      const inside = inRing(ring, (ax + bx) / 2 + nx * 0.05, (az + bz) / 2 + nz * 0.05);
+      if (inside === (ri === 0)) { nx = -nx; nz = -nz; }
+      return [nx, nz];
+    });
+    out.push({ ring, normals, outer: ri === 0 });
+  });
+  ringCache.set(b, out);
+  return out;
+}
+
+const box2 = (b: Footprint) => {
+  let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
+  for (const [x, z] of b.outer) { x0 = Math.min(x0, x); z0 = Math.min(z0, z); x1 = Math.max(x1, x); z1 = Math.max(z1, z); }
+  return [x0, z0, x1, z1];
+};
+const overlaps = (a: Footprint, b: Footprint) => {
+  const [ax0, az0, ax1, az1] = box2(a), [bx0, bz0, bx1, bz1] = box2(b);
+  return ax0 < bx1 - 0.3 && bx0 < ax1 - 0.3 && az0 < bz1 - 0.3 && bz0 < az1 - 0.3;
+};
+
+/**
+ * Pans de mur collés à un autre immeuble (mitoyens). Le toit n'y descend pas : le mur monte
+ * en pignon jusqu'au faîtage, comme dans une rangée de maisons, et rien ne s'ouvre entre voisins.
+ */
+function sharedEdges(list: Footprint[]): (b: Footprint) => boolean[][] {
+  const CELL = 8;
+  const grid = new Map<string, Array<{ ax: number; az: number; bx: number; bz: number; owner: Footprint }>>();
+  for (const owner of list) for (const { ring } of ringsOf(owner)) ring.forEach(([ax, az], i) => {
+    const [bx, bz] = ring[(i + 1) % ring.length];
+    const seg = { ax, az, bx, bz, owner };
+    for (let cx = Math.floor((Math.min(ax, bx) - 0.5) / CELL); cx <= Math.floor((Math.max(ax, bx) + 0.5) / CELL); cx++)
+      for (let cz = Math.floor((Math.min(az, bz) - 0.5) / CELL); cz <= Math.floor((Math.max(az, bz) + 0.5) / CELL); cz++) {
+        const k = cx + ',' + cz;
+        const cell = grid.get(k);
+        if (cell) cell.push(seg); else grid.set(k, [seg]);
+      }
+  });
+  const near = (owner: Footprint, x: number, z: number, dx: number, dz: number) => {
+    for (const s of grid.get(Math.floor(x / CELL) + ',' + Math.floor(z / CELL)) ?? []) {
+      if (s.owner === owner) continue;
+      const ex = s.bx - s.ax, ez = s.bz - s.az, l2 = ex * ex + ez * ez;
+      if (l2 < 1e-4) continue;
+      const l = Math.sqrt(l2);
+      if (Math.abs(dx * ez / l - dz * ex / l) > 0.1) continue; // pas parallèle
+      const t = Math.max(0, Math.min(1, ((x - s.ax) * ex + (z - s.az) * ez) / l2));
+      if (Math.hypot(s.ax + ex * t - x, s.az + ez * t - z) < 0.4) return true;
+    }
+    return false;
+  };
+  return (b) => ringsOf(b).map(({ ring }) => ring.map(([ax, az], i) => {
+    const [bx, bz] = ring[(i + 1) % ring.length];
+    const len = Math.hypot(bx - ax, bz - az);
+    let hits = 0;
+    for (const t of [0.2, 0.5, 0.8]) if (near(b, ax + (bx - ax) * t, az + (bz - az) * t, (bx - ax) / len, (bz - az) / len)) hits++;
+    return hits >= 2;
+  }));
+}
+
+/** Toit en pente : retrait horizontal de chaque pan, hauteur, et contour du faîte (plat au sommet). */
+type RoofShape = { rise: number; kind: number; rings: Array<{ pts: Array<[number, number]>; run: number[] }> };
+
+/** Le profil prévu pour un style, avant de vérifier que la forme du bâtiment s'y prête. */
+function roofPlan(b: Footprint, st: Style): { kind: number; factors: number[]; pitch: number; fixed?: number } | null {
+  const h = b.height - b.base;
+  if (b.base > 0.5) return null;
+  // Mansarde parisienne : pan raide sur le dernier étage, terrasson plat au-dessus.
+  if (st.style === Facade.Classic && h > 11) return { kind: 0, factors: [1, 0.6], pitch: 0, fixed: 1.5 };
+  if (b.holes.length > 0) return null;
+  if ((st.style === Facade.House || st.style === Facade.Brick) && h <= 14) return { kind: 1, factors: [0.98, 0.8, 0.62, 0.5, 0.4], pitch: 0.62 };
+  if (st.style === Facade.Church) return { kind: 1, factors: [0.98, 0.8, 0.62, 0.5, 0.4], pitch: 1.0 };
+  return null;
+}
+
+/** Vrai si l'immeuble aura sans doute un toit de tuiles ou d'ardoise en pente (pas d'objets posés dessus). */
+export function hasPitchedRoof(b: Footprint): boolean {
+  return roofPlan(b, styleFor(b))?.kind === 1;
+}
+
+function insetRing({ ring, normals }: Ring2, run: number[]): Array<[number, number]> | null {
+  const n = ring.length, pts: Array<[number, number]> = [];
+  const maxRun = Math.max(...run);
+  for (let j = 0; j < n; j++) {
+    const i = (j + n - 1) % n;
+    const [n1x, n1z] = normals[i], [n2x, n2z] = normals[j];
+    const [x, z] = ring[j];
+    // Droites décalées vers l'intérieur : n·p = n·sommet − retrait.
+    const c1 = n1x * x + n1z * z - run[i], c2 = n2x * x + n2z * z - run[j];
+    const det = n1x * n2z - n1z * n2x;
+    let p: [number, number];
+    if (Math.abs(det) < 1e-3) {
+      if (Math.abs(run[i] - run[j]) > 0.01) return null;
+      p = [x - n2x * run[j], z - n2z * run[j]];
+    } else p = [(c1 * n2z - c2 * n1z) / det, (n1x * c2 - n2x * c1) / det];
+    if (Math.hypot(p[0] - x, p[1] - z) > 3 * maxRun + 0.01) return null; // angle trop aigu
+    pts.push(p);
+  }
+  // Aucun pan ne doit se retourner : sinon le faîte se croiserait.
+  let area = 0, area0 = 0;
+  for (let i = 0; i < n; i++) {
+    const [ax, az] = ring[i], [bx, bz] = ring[(i + 1) % n];
+    const [px, pz] = pts[i], [qx, qz] = pts[(i + 1) % n];
+    if ((qx - px) * (bx - ax) + (qz - pz) * (bz - az) < -1e-3) return null;
+    area += px * qz - qx * pz;
+    area0 += ax * bz - bx * az;
+  }
+  if (area * area0 < 0 && Math.abs(area) > 0.05) return null;
+  return pts;
+}
+
+function roofShape(b: Footprint, st: Style, rings: Ring2[], shared: boolean[][]): RoofShape | null {
+  const plan = roofPlan(b, st);
+  if (!plan || rings.length === 0) return null;
+  // Largeur caractéristique de l'emprise (rayon inscrit pour un carré, demi-largeur ou largeur pour un rectangle long).
+  let area = 0, perim = 0;
+  const outer = rings[0].ring;
+  outer.forEach(([ax, az], i) => {
+    const [bx, bz] = outer[(i + 1) % outer.length];
+    area += ax * bz - bx * az;
+    perim += Math.hypot(bx - ax, bz - az);
+  });
+  const width = Math.abs(area) / perim;
+  const h = b.height - b.base;
+  for (const f of plan.factors) {
+    const run = plan.fixed !== undefined ? Math.min(plan.fixed * f, width * 0.6) : width * f;
+    if (run < 0.6) return null;
+    const rise = plan.kind === 0 ? st.floor * 0.95 - 0.02 : Math.min(run * plan.pitch, h - 2.6);
+    if (rise < 1) return null;
+    const out: RoofShape['rings'] = [];
+    for (let r = 0; r < rings.length; r++) {
+      const runs = rings[r].ring.map((_, i) => (shared[r]?.[i] ? 0 : run));
+      if (runs.every((x) => x === 0)) return null;
+      const pts = insetRing(rings[r], runs);
+      if (!pts) break;
+      out.push({ pts, run: runs });
+    }
+    if (out.length === rings.length) return { rise, kind: plan.kind, rings: out };
+  }
+  return null;
+}
+
 export function buildingGeometry(list: Footprint[]): THREE.BufferGeometry {
   const pos: number[] = [], nor: number[] = [], col: number[] = [], a1: number[] = [], a2: number[] = [], a3: number[] = [];
   const fabric=['#ad4536','#26756e','#285075','#c4853a'].map(c=>new THREE.Color(c));
@@ -148,11 +310,18 @@ export function buildingGeometry(list: Footprint[]): THREE.BufferGeometry {
   const walls=new Set<string>();
   const pointKey=(x:number,z:number)=>Math.round(x*100)+','+Math.round(z*100);
   const ordered=list.slice().sort((a,b)=>b.height-a.height || a.seed-b.seed);
+  // Bâtiments posés sur un autre volume : celui du dessous garde un toit plat.
+  const elevated = list.filter((e) => e.base > 0.5);
+  const sharedOf = sharedEdges(list);
   for (const b of ordered) {
     const st = styleFor(b);
-    const top = b.height, y0 = b.base;
+    if (ringsOf(b).length === 0) continue;
     // aA : u (m, continu le long de la façade), t (m depuis le coin), longueur du mur, type (0 mur, 1 toit)
     // aB : haut, bas, hauteur d'étage, largeur de travée ; aC : style, store, part de fenêtres allumées, graine
+    const top = b.height, y0 = b.base;
+    // Toit en pente si la forme s'y prête (sinon toit plat, comme avant).
+    const roof = elevated.some((e) => e !== b && overlaps(e, b)) ? null : roofShape(b, st, ringsOf(b), sharedOf(b));
+    const wallTop = roof ? top - roof.rise : top;
     const v = (x: number, y: number, z: number, nx: number, ny: number, nz: number, c: THREE.Color, u: number, t: number, len: number, kind: number) => {
       pos.push(x, y, z);
       nor.push(nx, ny, nz);
@@ -161,23 +330,22 @@ export function buildingGeometry(list: Footprint[]): THREE.BufferGeometry {
       a2.push(top, y0, st.floor, st.bay);
       a3.push(st.style, st.awning, st.lit, b.seed % 1000);
     };
-    [b.outer, ...b.holes].forEach((ring0, ri) => {
-      const ring = clean(ring0);
-      if (ring.length < 3) return;
+    const quad = (p: number[][], nx: number, ny: number, nz: number, c: THREE.Color, len: number, kind: number) => {
+      // p : quatre sommets [x, y, z, u, t] dans l'ordre du contour.
+      for (const k of [0, 1, 2, 0, 2, 3]) v(p[k][0], p[k][1], p[k][2], nx, ny, nz, c, p[k][3], p[k][4], len, kind);
+    };
+    ringsOf(b).forEach(({ ring, normals, outer }, ri) => {
+      const inset = roof?.rings[ri];
       let u = 0;
       for (let i = 0; i < ring.length; i++) {
         const [ax, az] = ring[i];
         const [bx, bz] = ring[(i + 1) % ring.length];
         const len = Math.hypot(bx - ax, bz - az);
-        if (len < 0.05) continue;
         const a=pointKey(ax,az), end=pointKey(bx,bz);
         const key=y0+':'+(a<end?a+'/'+end:end+'/'+a);
         const duplicate=walls.has(key);
         walls.add(key);
-        let nx = (bz - az) / len, nz = -(bx - ax) / len;
-        // La normale doit sortir du bâtiment : vers l'extérieur du contour, vers l'intérieur d'une cour.
-        const inside = inRing(ring, (ax + bx) / 2 + nx * 0.05, (az + bz) / 2 + nz * 0.05);
-        if (inside === (ri === 0)) { nx = -nx; nz = -nz; }
+        const [nx, nz] = normals[i];
         // Travées centrées sur chaque pan de mur.
         const n = Math.max(1, Math.floor(len / st.bay));
         const u0 = u - (len - n * st.bay) / 2;
@@ -186,14 +354,28 @@ export function buildingGeometry(list: Footprint[]): THREE.BufferGeometry {
           continue;
         }
         const c = st.wall;
-        v(ax, y0, az, nx, 0, nz, c, u0, 0, len, 0);
-        v(bx, y0, bz, nx, 0, nz, c, u0 + len, len, len, 0);
-        v(bx, top, bz, nx, 0, nz, c, u0 + len, len, len, 0);
-        v(ax, y0, az, nx, 0, nz, c, u0, 0, len, 0);
-        v(bx, top, bz, nx, 0, nz, c, u0 + len, len, len, 0);
-        v(ax, top, az, nx, 0, nz, c, u0, 0, len, 0);
+        quad([[ax, y0, az, u0, 0], [bx, y0, bz, u0 + len, len], [bx, wallTop, bz, u0 + len, len], [ax, wallTop, az, u0, 0]], nx, 0, nz, c, len, 0);
+        if (roof && inset) {
+          const [px, pz] = inset.pts[i], [qx, qz] = inset.pts[(i + 1) % ring.length];
+          const dx = (bx - ax) / len, dz = (bz - az) / len;
+          const tp = (px - ax) * dx + (pz - az) * dz, tq = (qx - ax) * dx + (qz - az) * dz;
+          if (inset.run[i] < 0.01) {
+            // Mur mitoyen : pignon vertical jusqu'au faîtage, caché par le voisin.
+            quad([[ax, wallTop, az, u0, 0], [bx, wallTop, bz, u0 + len, len], [qx, top, qz, u0 + tq, tq], [px, top, pz, u0 + tp, tp]], nx, 0, nz, c, len, 0);
+          } else {
+            const run = inset.run[i], slope = Math.hypot(run, roof.rise);
+            const sx = nx * roof.rise / slope, sy = run / slope, sz = nz * roof.rise / slope;
+            if (roof.kind === 0) {
+              // Mansarde : le shader de façade y peint le zinc et les lucarnes.
+              quad([[ax, wallTop, az, u0, 0], [bx, wallTop, bz, u0 + len, len], [qx, top, qz, u0 + tq, tq], [px, top, pz, u0 + tp, tp]], sx, sy, sz, c, len, 0);
+            } else {
+              // Pan de tuiles ou d'ardoise : coordonnées le long de l'égout et dans la pente.
+              quad([[ax, wallTop, az, 0, 0], [bx, wallTop, bz, len, 0], [qx, top, qz, tq, slope], [px, top, pz, tp, slope]], sx, sy, sz, st.roof, len, 1);
+            }
+          }
+        }
         // Les saillies utilisent le même matériau et la même découpe de caméra que le mur.
-        if(ri===0 && len>3.5 && y0<.1 && Math.hypot((ax+bx)/2,(az+bz)/2)<220){
+        if(outer && len>3.5 && y0<.1 && Math.hypot((ax+bx)/2,(az+bz)/2)<220){
           const dx=(bx-ax)/len, dz=(bz-az)/len;
           const band=(low:number,high:number,front:number,back:number,color:THREE.Color,kind=2)=>{
             const normalY=front-back;
@@ -216,10 +398,18 @@ export function buildingGeometry(list: Footprint[]): THREE.BufferGeometry {
             band(shopHeight*.60,shopHeight*.66,1.12,1.12,fabric[st.awning],3);
             lip(shopHeight-.1,.22);
           }
-          if(top>8 && st.style!==1){
-            lip(top-.13,.27);
+          const sharedWall = !!inset && inset.run[i] < 0.01;
+          if((wallTop>8 || roof) && st.style!==1 && !sharedWall){
+            if (roof?.kind === 0) {
+              // Balcon filant au pied de la mansarde.
+              lip(wallTop - .16, .79);
+              band(wallTop + .01, wallTop + .89, .74, .74, iron, 4);
+              band(wallTop + .89, wallTop + .97, .77, .77, iron);
+            } else lip(wallTop-.13,roof ? .36 : .27);
+          }
+          if(wallTop>8 && st.style===0){
             const balcony=shopHeight+st.floor*1.12;
-            if(st.style===0 && top>balcony+3){
+            if(wallTop>balcony+3){
               lip(balcony,.79);
               band(balcony+.17,balcony+1.05,.74,.74,iron,4);
               band(balcony+1.05,balcony+1.13,.77,.77,iron);
@@ -232,9 +422,9 @@ export function buildingGeometry(list: Footprint[]): THREE.BufferGeometry {
     // Les coordonnées de toiture partent du coin de l'emprise, jamais du joueur.
     let roofX=Infinity, roofZ=Infinity;
     for(const [x,z] of b.outer){roofX=Math.min(roofX,x);roofZ=Math.min(roofZ,z);}
-    const outer = clean(b.outer).map(([x, z]) => new THREE.Vector2(x, z));
-    const holes = b.holes.map((h) => clean(h).map(([x, z]) => new THREE.Vector2(x, z))).filter((h) => h.length >= 3);
-    if (outer.length < 3) continue;
+    const rings = roof ? roof.rings.map((r) => r.pts) : ringsOf(b).map((r) => r.ring);
+    const outer = rings[0].map(([x, z]) => new THREE.Vector2(x, z));
+    const holes = rings.slice(1).map((h) => h.map(([x, z]) => new THREE.Vector2(x, z)));
     const all = [...outer, ...holes.flat()];
     for (const tri of THREE.ShapeUtils.triangulateShape(outer, holes))
       for (const i of tri) v(all[i].x, top, all[i].y, 0, 1, 0, st.roof, all[i].x-roofX, all[i].y-roofZ, 0, 1);
