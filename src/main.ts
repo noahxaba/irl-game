@@ -8,8 +8,8 @@ import '@fontsource/bebas-neue/400.css';
 import '@fontsource/outfit/400.css';
 import '@fontsource/outfit/700.css';
 import './style.css';
-import { bearingDeg, distanceMeters, type LngLat } from './core/geo';
-import { resetSave } from './core/save';
+import { type LngLat } from './core/geo';
+import { Lobby } from './map/lobby';
 import { BUILD_ID, watchForUpdates } from './core/update';
 import { Joystick } from './input/joystick';
 import { Player } from './input/location';
@@ -23,7 +23,6 @@ import { HERO_MODEL } from './characters/roster';
 import { StylizedCharacter } from './characters/stylized';
 import { FollowCamera } from './map/camera';
 import { sunsetCityStyle } from './map/style';
-import { StoryEngine } from './story/storyEngine';
 import { Hud } from './ui/hud';
 
 maplibregl.setWorkerUrl(maplibreWorkerUrl);
@@ -98,74 +97,11 @@ async function editCharacter(firstTime: boolean): Promise<void> {
   hud.bottomBar.style.visibility = '';
   paused = false;
 }
-let objectiveMarker: maplibregl.Marker | null = null;
-let objectiveTarget: LngLat | null = null;
 let paused = true;
-
-
-const story = new StoryEngine(async (e) => {
-  switch (e.type) {
-    case 'objective': {
-      objectiveTarget = e.target;
-      hud.setObjective(e.step.title);
-      objectiveMarker?.remove();
-      const dot = document.createElement('div');
-      dot.className = 'objective-marker';
-      objectiveMarker = new maplibregl.Marker({ element: dot }).setLngLat([e.target.lng, e.target.lat]).addTo(map);
-      break;
-    }
-    case 'reached': {
-      objectiveMarker?.remove();
-      objectiveMarker = null;
-      if (navigator.vibrate) navigator.vibrate(150);
-      paused = true;
-      const fill = (t: string) => t.replaceAll('{joueur}', appearance.name || 'toi');
-      await hud.dialogue(e.step.dialogue.map((l) => ({ speaker: fill(l.speaker), text: fill(l.text) })), e.step.title);
-      paused = false;
-      story.advance();
-      break;
-    }
-    case 'chapterComplete':
-    case 'allComplete': {
-      objectiveTarget = null;
-      hud.setObjective(null);
-      const title = e.type === 'chapterComplete' ? `${e.chapter.title} terminé` : 'Histoire terminée (pour l’instant)';
-      const choice = await hud.screen(title, ['La suite arrive dans une prochaine mise à jour.'], ['Rejouer', 'Fermer']);
-      if (choice === 0) {
-        resetSave();
-        startChapter();
-      }
-      break;
-    }
-  }
-});
-
-async function startChapter(): Promise<void> {
-  const chapter = story.chapter;
-  if (!chapter) return;
-  paused = true;
-  await hud.screen(chapter.title, [chapter.intro], ['Commencer']);
-  paused = false;
-  story.start(player.position);
-}
-
-// --- Boutons -------------------------------------------------------------
-hud.actionBtn.addEventListener('click', async () => {
-  const chapter = story.chapter;
-  const target = story.currentTarget();
-  const lines = [chapter ? chapter.title : 'Aucune mission'];
-  if (target) lines.push(`Objectif à ${Math.round(distanceMeters(player.position, target))} m. Suis la flèche en haut de l’écran.`);
-  await hud.screen('Missions', lines, ['Fermer']);
-});
-hud.menuBtn.addEventListener('click', async () => {
-  const c = await hud.screen('Menu', [`Renaissance v0.7 · build ${BUILD_ID}`], ['Reprendre', 'Mon personnage', 'Me téléporter à ma position (GPS)', 'Recommencer l’histoire']);
-  if (c === 1) await editCharacter(false);
-  if (c === 2) await teleportToGps();
-  if (c === 3) {
-    resetSave();
-    location.reload();
-  }
-});
+const lobby = new Lobby(hud, district, BUILD_ID,
+  () => { void editCharacter(false); },
+  () => { void teleportToGps(); });
+document.addEventListener('fullscreenchange', () => map.resize());
 
 async function teleportToGps(): Promise<boolean> {
   hud.toast('Recherche de ta position…', 10000);
@@ -176,7 +112,6 @@ async function teleportToGps(): Promise<boolean> {
   }
   player.teleport(here);
   snapToStreet = true;
-  story.reanchor(here);
   hud.toast('Téléporté à ta position réelle.');
   return true;
 }
@@ -233,7 +168,6 @@ function tick(now: number): void {
     player.stop();
   }
   if (previewSpin) player.heading = (player.heading + dt * 40) % 360;
-  const moving = player.speed > 0.3;
   avatar.setPose(player.position, player.heading, player.speed, dt, player.turnRate);
   decor.follow(player.position, camera.bearing);
   roads.follow(player.position);
@@ -246,11 +180,6 @@ function tick(now: number): void {
   }
   camera.update(dt, player);
   district.tick(player.position, paused);
-  if (moving && !paused) story.check(player.position);
-  if (objectiveTarget) {
-    const d = distanceMeters(player.position, objectiveTarget);
-    hud.updateObjective(d, bearingDeg(player.position, objectiveTarget) - camera.bearing);
-  }
   requestAnimationFrame(tick);
 }
 
@@ -261,17 +190,8 @@ map.on('load', async () => {
   map.addLayer(avatar);
   void loadHeroModel();
   requestAnimationFrame(tick);
-  const actions = ['Me téléporter où je suis (GPS)', savedStart ? 'Reprendre où j’étais' : 'Partir de Paris'];
-  const choice = await hud.screen(
-    'IRL',
-    [
-      'Pouce gauche pour marcher ou courir, pouce droit pour regarder autour de toi. Sur PC, utilise ZQSD et glisse à droite. R recentre la caméra.',
-    ],
-    actions,
-  );
-  const teleported = choice === 0 && (await teleportToGps());
+  const choice = await lobby.launch(!!savedStart);
+  if (choice === 0) await teleportToGps();
   if (!loadAppearance()) await editCharacter(true);
   paused = false;
-  if (story.started && !teleported) story.resume();
-  else await startChapter();
 });
