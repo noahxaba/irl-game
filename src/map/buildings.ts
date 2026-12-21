@@ -184,10 +184,13 @@ const overlaps = (a: Footprint, b: Footprint) => {
  * Pans de mur collés à un autre immeuble (mitoyens). Le toit n'y descend pas : le mur monte
  * en pignon jusqu'au faîtage, comme dans une rangée de maisons, et rien ne s'ouvre entre voisins.
  */
-function sharedEdges(list: Footprint[]): (b: Footprint) => boolean[][] {
+function* sharedEdges(list: Footprint[]): Generator<void, (b: Footprint) => boolean[][]> {
   const CELL = 8;
   const grid = new Map<string, Array<{ ax: number; az: number; bx: number; bz: number; owner: Footprint }>>();
-  for (const owner of list) for (const { ring } of ringsOf(owner)) ring.forEach(([ax, az], i) => {
+  let done = 0;
+  for (const owner of list) {
+    if (++done % 40 === 0) yield;
+    for (const { ring } of ringsOf(owner)) ring.forEach(([ax, az], i) => {
     const [bx, bz] = ring[(i + 1) % ring.length];
     const seg = { ax, az, bx, bz, owner };
     for (let cx = Math.floor((Math.min(ax, bx) - 0.5) / CELL); cx <= Math.floor((Math.max(ax, bx) + 0.5) / CELL); cx++)
@@ -196,7 +199,8 @@ function sharedEdges(list: Footprint[]): (b: Footprint) => boolean[][] {
         const cell = grid.get(k);
         if (cell) cell.push(seg); else grid.set(k, [seg]);
       }
-  });
+    });
+  }
   const near = (owner: Footprint, x: number, z: number, dx: number, dz: number) => {
     for (const s of grid.get(Math.floor(x / CELL) + ',' + Math.floor(z / CELL)) ?? []) {
       if (s.owner === owner) continue;
@@ -301,6 +305,14 @@ function roofShape(b: Footprint, st: Style, rings: Ring2[], shared: boolean[][])
 }
 
 export function buildingGeometry(list: Footprint[]): THREE.BufferGeometry {
+  const steps = buildingGeometrySteps(list);
+  let r = steps.next();
+  while (!r.done) r = steps.next();
+  return r.value;
+}
+
+/** Même construction, découpée en petites étapes : le décor peut s'étaler sur plusieurs images sans à-coup. */
+export function* buildingGeometrySteps(list: Footprint[]): Generator<void, THREE.BufferGeometry> {
   const pos: number[] = [], nor: number[] = [], col: number[] = [], a1: number[] = [], a2: number[] = [], a3: number[] = [];
   const fabric=['#ad4536','#26756e','#285075','#c4853a'].map(c=>new THREE.Color(c));
   const edge=new THREE.Color('#f5e1bf');
@@ -312,8 +324,11 @@ export function buildingGeometry(list: Footprint[]): THREE.BufferGeometry {
   const ordered=list.slice().sort((a,b)=>b.height-a.height || a.seed-b.seed);
   // Bâtiments posés sur un autre volume : celui du dessous garde un toit plat.
   const elevated = list.filter((e) => e.base > 0.5);
-  const sharedOf = sharedEdges(list);
+  yield;
+  const sharedOf = yield* sharedEdges(list);
+  let done = 0;
   for (const b of ordered) {
+    if (++done % 5 === 0) yield;
     const st = styleFor(b);
     if (ringsOf(b).length === 0) continue;
     // aA : u (m, continu le long de la façade), t (m depuis le coin), longueur du mur, type (0 mur, 1 toit)
@@ -430,12 +445,11 @@ export function buildingGeometry(list: Footprint[]): THREE.BufferGeometry {
       for (const i of tri) v(all[i].x, top, all[i].y, 0, 1, 0, st.roof, all[i].x-roofX, all[i].y-roofZ, 0, 1);
   }
   const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
-  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-  g.setAttribute('aA', new THREE.Float32BufferAttribute(a1, 4));
-  g.setAttribute('aB', new THREE.Float32BufferAttribute(a2, 4));
-  g.setAttribute('aC', new THREE.Float32BufferAttribute(a3, 4));
+  // Une copie par étape : chaque tableau peut peser plusieurs mégaoctets.
+  for (const [name, data, size] of [['position', pos, 3], ['normal', nor, 3], ['color', col, 3], ['aA', a1, 4], ['aB', a2, 4], ['aC', a3, 4]] as const) {
+    yield;
+    g.setAttribute(name, new THREE.Float32BufferAttribute(data, size));
+  }
   return g;
 }
 

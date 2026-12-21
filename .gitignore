@@ -3,3 +3,5 @@ dist
 .DS_Store
 *.local
 public/_essai/
+tools/perf/last.cpuprofile
+tools/perf/course.jpg

@@ -2,6 +2,7 @@ import {seatContact,avoidPosts} from './streetSpace';
 import * as maplibregl from 'maplibre-gl';
 import type { Map as MlMap } from 'maplibre-gl';
 import { distanceMeters, type LngLat } from '../core/geo';
+import { featureNear, sourceFeatures, tileNear, tileStore } from './tileStore';
 
 // Rues pour le départ, emprises des bâtiments pour les collisions.
 
@@ -48,7 +49,10 @@ export class RoadNetwork implements Navigator {
   constructor(private readonly map: MlMap, start: LngLat) {
     this.center = start;
     map.on('sourcedata', (e) => {
-      if (e.sourceId === 'osm' && e.isSourceLoaded) this.dirty = true;
+      if (!tileStore()?.active && e.sourceId === 'osm' && e.isSourceLoaded) this.dirty = true;
+    });
+    tileStore()?.onTile((t) => {
+      if (tileNear(t, this.center, RADIUS)) this.dirty = true;
     });
   }
 
@@ -91,7 +95,8 @@ export class RoadNetwork implements Navigator {
       const m = maplibregl.MercatorCoordinate.fromLngLat([c[0], c[1]], 0);
       return [(m.x - newOm.x) / newOm.unit, (m.y - newOm.y) / newOm.unit];
     };
-    for (const f of this.map.querySourceFeatures('osm', { sourceLayer: 'transportation' })) {
+    for (const f of sourceFeatures(this.map, 'transportation')) {
+      if (!featureNear(f, o, RADIUS)) continue;
       const cls = f.properties?.class as string;
       const half = cls === 'path' && f.properties?.subclass === 'pedestrian' ? 5 : HALF_WALK[cls];
       if (half === undefined || f.properties?.brunnel === 'tunnel') continue;
@@ -124,7 +129,8 @@ export class RoadNetwork implements Navigator {
     if (!segs.length) return; // tuiles pas encore là : on garde l'ancien réseau
     this.segs = segs;
     const walls: Area[][] = [];
-    for (const f of this.map.querySourceFeatures('osm', {sourceLayer:'building'})) {
+    for (const f of sourceFeatures(this.map, 'building')) {
+      if (!featureNear(f, o, 360)) continue;
       if (Number(f.properties?.render_min_height || 0) > 2) continue;
       const g = f.geometry;
       const polygons = g.type === 'Polygon' ? [g.coordinates] : g.type === 'MultiPolygon' ? g.coordinates : [];

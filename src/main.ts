@@ -12,7 +12,9 @@ import { type LngLat } from './core/geo';
 import { Lobby } from './map/lobby';
 import { BUILD_ID, watchForUpdates } from './core/update';
 import { TouchControls } from './input/touchControls';
-import { distanceMeters } from './core/geo';
+import { distanceMeters, offsetMeters } from './core/geo';
+import { TileStore, setTileStore } from './map/tileStore';
+import { FrameBudget } from './core/frameBudget';
 import { Player } from './input/location';
 import { AvatarLayer } from './map/avatarLayer';
 import { CityDecorLayer } from './map/cityDecor';
@@ -71,10 +73,17 @@ const map = new maplibregl.Map({
   doubleClickZoom: false,
   boxZoom: false,
   attributionControl: { compact: true },
+  // Les écrans de téléphone vont jusqu'à 3 pixels par point : au-delà de 2, la différence ne se voit pas
+  // mais coûte plus du double à dessiner. La résolution baisse encore toute seule si le téléphone peine.
+  pixelRatio: FrameBudget.startRatio(),
   // Anticrénelage matériel : arêtes des immeubles et poteaux nets, sans scintillement.
   canvasContextAttributes: { antialias: true },
 });
 const camera = new FollowCamera(map, controls, hud.root);
+const frameBudget = new FrameBudget(map);
+// Données du quartier préchargées autour du joueur et sur sa trajectoire (décor, rues, mini-carte).
+const tiles = new TileStore(map);
+setTileStore(tiles);
 const targetEl = document.createElement('div');
 targetEl.className = 'move-target';
 const targetMarker = new maplibregl.Marker({ element: targetEl, pitchAlignment: 'map', rotationAlignment: 'map' });
@@ -84,7 +93,7 @@ const decor = new CityDecorLayer(player.position);
 const roads = new RoadNetwork(map, player.position);
 player.nav = roads;
 // Accès de débogage depuis la console du navigateur.
-(window as unknown as { __irl: unknown }).__irl = { map, player, roads, decor };
+(window as unknown as { __irl: unknown }).__irl = { map, player, roads, decor, tiles, frameBudget };
 /** Après un départ ou une téléportation : se poser sur la rue la plus proche dès que les rues sont chargées. */
 let snapToStreet = true;
 let appearance: Appearance = loadAppearance() ?? DEFAULT_APPEARANCE;
@@ -209,7 +218,14 @@ function tick(now: number): void {
     player.stop();
   }
   avatar.setPose(player.position, player.heading, player.speed, dt, player.turnRate);
-  decor.follow(player.position, camera.bearing);
+  // Anticipation : les tuiles se chargent jusqu'à ~30 s de course devant, et le décor 3D se centre
+  // un peu devant le joueur, dans l'axe de la caméra, pour être prêt avant qu'on y arrive.
+  const v = player.velocity;
+  const reach = Math.min(1, 600 / Math.max(1, Math.hypot(v.east, v.north) * 30));
+  tiles.update(player.position, offsetMeters(player.position, v.east * 30 * reach, v.north * 30 * reach));
+  const look = (camera.bearing * Math.PI) / 180;
+  const anchor = offsetMeters(player.position, Math.sin(look) * 60 + v.east * 2, Math.cos(look) * 60 + v.north * 2);
+  decor.follow(player.position, camera.bearing, anchor);
   roads.follow(player.position);
   if (snapToStreet && roads.ready) {
     const p = roads.nearestStreet(player.position);
@@ -220,6 +236,7 @@ function tick(now: number): void {
   }
   camera.update(dt, player);
   district.tick(player.position, paused);
+  frameBudget.frame(now);
   requestAnimationFrame(tick);
 }
 
