@@ -127,8 +127,18 @@ export class FollowCamera {
     const parity=height/896*Math.cos(c.lat*Math.PI/180)/.658;
     const adjustment=clamp(Math.log2(Math.max(.1,parity)),-.62,.35)*close;
     const zoom=clamp(this.zoom+adjustment,16.5,21.85);
-    this.map.jumpTo({center:[c.lng,c.lat],bearing:this.bearing,zoom:this.focusZoom ?? zoom,
-      pitch:edit ? 72 : pitch, padding:{top:edit ? 0 : Math.round(height*framing),
+    // MapLibre's sky ignores padding. Aim ahead on the ground instead as
+    // the horizon approaches, preserving the projected scale at the feet.
+    const blend=edit ? 0 : clamp((pitch-45)/16,0,1);
+    const shift=framing*.5*blend;
+    const angle=Math.min(78,pitch+Math.atan(shift/1.5)*180/Math.PI);
+    const rad=angle*Math.PI/180, yaw=this.bearing*Math.PI/180;
+    // The map's default focal distance is 1.5 viewport heights.
+    const distance=height*shift*metresPerPixel*2**(this.zoom-zoom)/Math.cos(rad);
+    const aim=offsetMeters(c,distance*Math.sin(yaw),distance*Math.cos(yaw));
+    const lensZoom=zoom-Math.log2(1+shift*Math.tan(rad)/1.5);
+    this.map.jumpTo({center:[aim.lng,aim.lat],bearing:this.bearing,zoom:this.focusZoom ?? lensZoom,
+      pitch:edit ? 72 : angle, padding:{top:edit ? 0 : Math.round(height*framing*(1-blend)),
         bottom:edit ? Math.round(innerHeight*.5) : 0,left:0,right:0}});
   }
 }
