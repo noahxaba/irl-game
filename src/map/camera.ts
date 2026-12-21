@@ -1,3 +1,4 @@
+import { Atmosphere } from './atmosphere';
 import type { Map as MlMap } from 'maplibre-gl';
 import { offsetMeters } from '../core/geo';
 import type { Player } from '../input/location';
@@ -5,11 +6,12 @@ import type { TouchControls } from '../input/touchControls';
 
 const clamp = (x:number, a:number, b:number) => Math.min(b, Math.max(a,x));
 const modes = [
-  {name:'Exploration', zoom:20.3, pitch:63},
-  {name:'Immersion', zoom:21, pitch:73},
+  {name:'Exploration', zoom:21.02, pitch:69},
+  {name:'Immersion', zoom:21.56, pitch:74},
   {name:'Carte', zoom:17.3, pitch:12},
 ];
 export class FollowCamera {
+  private readonly atmosphere = new Atmosphere();
   bearing = 0;
   focusZoom: number | null = null;
   private mode = 0;
@@ -88,11 +90,12 @@ export class FollowCamera {
     }
     this.bearing = ((this.bearing % 360) + 360) % 360;
     this.targetPitch = clamp(this.targetPitch + i.tilt, 0, 76);
-    this.targetZoom = clamp(this.targetZoom + i.zoom, 16.5, 21.5);
+    this.targetZoom = clamp(this.targetZoom + i.zoom, 16.5, 21.85);
     i.yaw = i.tilt = i.zoom = 0;
     i.recenter = false;
   }
   update(dt:number, player:Player):void {
+    this.atmosphere.update(this.map, player.position.lat, player.position.lng);
     const k = 1 - Math.exp(-8*dt);
     // Anticipation limitée au sprint. Éviter le rebond de caméra à l'arrêt.
     const lead=this.mode===2 ? 0 : .14*Math.min(1,player.speed/7);
@@ -108,11 +111,24 @@ export class FollowCamera {
     const pitchLimit=18+58*t*t*(3-2*t);
     const clear=edit || this.mode===2 ? Infinity : player.nav?.rearClearance?.(player.position,this.bearing)??Infinity;
     // Monter à proximité d'une façade et redescendre plus lentement en la quittant.
-    const lift=clamp((16-clear)/14,0,1);
+    // The camera is closer to the actor at high zoom. A building behind the
+    // camera should not force a bird's-eye view. Scale with local Mercator units.
+    const height=this.map.getCanvas().clientHeight || innerHeight;
+    const metresPerPixel=78271.52*Math.cos(c.lat*Math.PI/180)/2**this.zoom;
+    const reach=clamp(height*1.5*metresPerPixel,6,22);
+    const lift=clamp((reach-clear)/(reach-1.6),0,1);
     this.obstruction+=(lift-this.obstruction)*(1-Math.exp(-dt*(lift>this.obstruction?9:3)));
     const safePitch=76-45*this.obstruction;
-    this.map.jumpTo({center:[c.lng,c.lat],bearing:this.bearing,zoom:this.focusZoom ?? this.zoom,
-      pitch:edit ? 72 : Math.min(this.pitch,pitchLimit,safePitch), padding:{top:edit ? 0 : Math.round(innerHeight*.19),
+    const pitch=Math.min(this.pitch,pitchLimit,safePitch);
+    // Raise the sight line progressively, keeping the feet above the bottom UI.
+    const close=clamp((this.zoom-19.85)/1.7,0,1)*clamp((pitch-28)/34,0,1);
+    const framing=.19+.235*close;
+    // Keep a comparable body size on short displays and at higher latitudes.
+    const parity=height/896*Math.cos(c.lat*Math.PI/180)/.658;
+    const adjustment=clamp(Math.log2(Math.max(.1,parity)),-.62,.35)*close;
+    const zoom=clamp(this.zoom+adjustment,16.5,21.85);
+    this.map.jumpTo({center:[c.lng,c.lat],bearing:this.bearing,zoom:this.focusZoom ?? zoom,
+      pitch:edit ? 72 : pitch, padding:{top:edit ? 0 : Math.round(height*framing),
         bottom:edit ? Math.round(innerHeight*.5) : 0,left:0,right:0}});
   }
 }
