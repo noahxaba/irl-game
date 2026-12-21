@@ -1,3 +1,4 @@
+import {sourceFeatures} from './tileStore';
 import type {Map as CityMap} from 'maplibre-gl';
 import {offsetMeters,distanceMeters,type LngLat} from '../core/geo';
 import type {RoadNetwork} from './roads';
@@ -47,7 +48,7 @@ export function plan(home:LngLat,map:CityMap,roads:RoadNetwork):District{
   }
   // Des commerces locaux complètent les quatre adresses fictives quand la carte les renseigne.
   const extras:Site[]=[];
-  for(const f of map.querySourceFeatures('osm',{sourceLayer:'poi'})){
+  for(const f of sourceFeatures(map,'poi')){
     if(f.geometry.type!=='Point'||!f.properties?.name)continue;
     const type=String(f.properties.subclass||f.properties.class);
     const shop=['supermarket','convenience','greengrocer'].includes(type)?0:

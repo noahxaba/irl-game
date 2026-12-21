@@ -2,12 +2,13 @@ import { celebrationTree, streetLights } from './festive';
 import { Season } from './season';
 import {StreetSpace,setStreetSpace,postIndex,type Seat} from './streetSpace';
 import { GroundDetail } from './surfaces';
+import { featureNear, sourceFeatures, tileNear, tileStore, type MapFeature } from './tileStore';
 import * as maplibregl from 'maplibre-gl';
 import type { CustomLayerInterface, Map as MlMap } from 'maplibre-gl';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { distanceMeters, type LngLat } from '../core/geo';
-import { buildingView, buildingGeometry, buildingMaterial, hasPitchedRoof, type BuildingHint, type Footprint } from './buildings';
+import { buildingView, buildingGeometrySteps, buildingMaterial, hasPitchedRoof, type BuildingHint, type Footprint } from './buildings';
 
 /**
  * Mobilier urbain en 3D autour du joueur : arbres (parcs, grandes avenues) et lampadaires.
@@ -17,7 +18,7 @@ import { buildingView, buildingGeometry, buildingMaterial, hasPitchedRoof, type 
 
 const RADIUS = 420; // mètres autour du joueur (arbres, lampadaires, voitures)
 const BUILDING_RADIUS = 750;
-const REBUILD_DISTANCE = 125;
+const REBUILD_DISTANCE = 90;
 const MAX_TREES = 2500;
 const MAX_LAMPS = 900;
 
@@ -341,14 +342,16 @@ export class CityDecorLayer implements CustomLayerInterface {
   private readonly buildingMesh = new THREE.Mesh(new THREE.BufferGeometry(), buildingMaterial());
   private origin: LngLat | null = null;
   private center: LngLat;
+  /** Centre du décor : un peu devant le joueur, là où regarde la caméra, pour que tout soit prêt avant d'y arriver. */
+  private anchor: LngLat;
   private bearing = 0;
   private dirty = true;
-  private readonly groundTiles=new Map<string,ReturnType<MlMap['querySourceFeatures']>>();
+  private readonly groundTiles=new Map<string,MapFeature[]>();
   private groundLayer(layer:string, origin:maplibregl.MercatorCoordinate){
-    const features=this.map.querySourceFeatures('osm',{sourceLayer:layer});
-    const groups=new Map<string,typeof features>();
+    const features=sourceFeatures(this.map,layer);
+    const groups=new Map<string,MapFeature[]>();
     for(const f of features){
-      const tile=(f as {tile?:{x:number;y:number;z:number}}).tile;
+      const tile=f.tile;
       if(!tile || !Number.isFinite(tile.z))return features;
       // Ignorer les tuiles simplifiées de l'horizon et limiter le cache au carré de l'atlas.
       const n=2**tile.z, pad=420*n/40075016.686;
@@ -364,6 +367,7 @@ export class CityDecorLayer implements CustomLayerInterface {
       .flatMap(k=>this.groundTiles.get(k)!);
   }
   private lastBuild = 0;
+  private job: Generator<'wait' | void, void> | null = null;
   private readonly worldMatrix=new THREE.Matrix4();
   private readonly projectedHead=new THREE.Vector3();
   private originX=0;
@@ -373,6 +377,7 @@ export class CityDecorLayer implements CustomLayerInterface {
 
   constructor(start: LngLat) {
     this.center = start;
+    this.anchor = start;
     this.buildingMesh.frustumCulled = false;
     for (const k of [this.trees, this.pines, this.poplars, this.bushes, this.lamps, this.seats, this.stripes, this.roofProps]) this.scene.add(k.group);
     this.scene.add(this.ground.mesh, this.buildingMesh,this.firs.group,this.garlands.group);
@@ -394,10 +399,11 @@ export class CityDecorLayer implements CustomLayerInterface {
   }
 
   /** Appelé à chaque image avec la position du joueur et l'orientation de la caméra. */
-  follow(p: LngLat, cameraBearing = 0): void {
+  follow(p: LngLat, cameraBearing = 0, anchor: LngLat = p): void {
     this.center = p;
+    this.anchor = anchor;
     this.bearing = cameraBearing;
-    if (!this.origin || distanceMeters(p, this.origin) > REBUILD_DISTANCE) this.dirty = true;
+    if (!this.origin || distanceMeters(anchor, this.origin) > REBUILD_DISTANCE) this.dirty = true;
   }
 
   onAdd(map: MlMap, gl: WebGLRenderingContext | WebGL2RenderingContext): void {
@@ -406,14 +412,22 @@ export class CityDecorLayer implements CustomLayerInterface {
     this.renderer.autoClear = false;
     // De nouvelles tuiles arrivent : on replace les objets (au plus une fois par seconde).
     // Seulement quand une nouvelle tuile de données arrive (et non à chaque événement de la carte).
+    // Avec le préchargement, seules les tuiles qui touchent le quartier relancent la construction.
     map.on('sourcedata', (e) => {
-      if (e.sourceId === 'osm' && (e as { tile?: unknown }).tile) this.dirty = true;
+      if (!tileStore()?.active && e.sourceId === 'osm' && (e as { tile?: unknown }).tile) this.dirty = true;
+    });
+    tileStore()?.onTile((t) => {
+      if (tileNear(t, this.anchor, BUILDING_RADIUS)) this.dirty = true;
     });
   }
 
-  private rebuild(): void {
+  /**
+   * Reconstruction du quartier, découpée en étapes : elle s'étale sur quelques images (quelques ms par image)
+   * au lieu de figer le jeu, puis tout change d'un coup quand c'est prêt. 'wait' = attendre l'image suivante.
+   */
+  private *rebuild(): Generator<'wait' | void, void> {
     // Origine fixe par secteur. Un nouveau lot de données ne décale plus le décor.
-    const center = maplibregl.MercatorCoordinate.fromLngLat([this.center.lng,this.center.lat],0);
+    const center = maplibregl.MercatorCoordinate.fromLngLat([this.anchor.lng,this.anchor.lat],0);
     const grid = 64 / 40075016.686;
     const snap = (v:number)=>Math.round(v/grid)*grid;
     const o = new maplibregl.MercatorCoordinate(snap(center.x),snap(center.y),0).toLngLat();
@@ -429,20 +443,25 @@ export class CityDecorLayer implements CustomLayerInterface {
       return [(m.x - om.x) / unit, (m.y - om.y) / unit];
     };
     const near = ([x, z]: Pt, extra = 0) => x * x + z * z < (RADIUS + extra) ** 2;
-    const q = (layer: string) => this.map.querySourceFeatures('osm', { sourceLayer: layer });
+    const q = (layer: string, reach = BUILDING_RADIUS) => sourceFeatures(this.map, layer).filter((f) => featureNear(f, o, reach));
     // Hasard stable attaché au monde (et non au joueur) : un objet reste identique d'une reconstruction à l'autre.
     const wr = (x: number, z: number, k: number) => rand((Math.round(wx(x)) % 100003) * 0.731 + (Math.round(wz(z)) % 100019) * 1.917 + k * 13.1);
 
+    let work = 0;
     this.ground.begin(om.x*W,om.y*W,unit*W);
+    yield;
     if(!this.origin || distanceMeters(o,this.origin)>1)this.groundTiles.clear();
     for(const [layer,color] of [['landuse','#c6c2a8'],['park','#91ac6d'],['water','#5594a4']] as const){
       for(const f of this.groundLayer(layer,om)){
+        if(!featureNear(f,o,RADIUS))continue;
+        if (++work % 8 === 0) yield;
         const g=f.geometry;
         const polys=g.type==='Polygon'?[g.coordinates]:g.type==='MultiPolygon'?g.coordinates:[];
         for(const poly of polys)this.ground.terrain((poly as number[][][]).map(r=>r.map(local)),color);
       }
+      yield;
     }
-    const streets=this.groundLayer('transportation',om);
+    const streets=this.groundLayer('transportation',om).filter(f=>featureNear(f,o,RADIUS+60));
     for(const f of streets){
       const g=f.geometry;
       const polys=g.type==='Polygon'?[g.coordinates]:g.type==='MultiPolygon'?g.coordinates:[];
@@ -484,7 +503,7 @@ export class CityDecorLayer implements CustomLayerInterface {
     // Ce que la carte dit autour des immeubles : zones (habitat, commerce, industrie), commerces et lieux de culte.
     // Seules les tuiles détaillées comptent : un immeuble garde le même style d'une reconstruction à l'autre.
     const detailed = (layer: string) => q(layer).filter((f) => {
-      const tile = (f as { tile?: { z: number } }).tile;
+      const tile = f.tile;
       return !tile || !Number.isFinite(tile.z) || tile.z >= 14;
     });
     const zones: Array<{ ring: Ring; cls: string }> = [];
@@ -521,6 +540,7 @@ export class CityDecorLayer implements CustomLayerInterface {
       return hint;
     };
     for (const f of q('building')) {
+      if (++work % 10 === 0) yield;
       // Contour d'un immeuble décrit aussi par ses « parties » : on ne dessine que les parties (sinon deux murs au même endroit scintillent).
       if (f.properties?.hide_3d) continue;
       const polys = f.geometry.type === 'Polygon' ? [f.geometry.coordinates] : f.geometry.type === 'MultiPolygon' ? f.geometry.coordinates : [];
@@ -575,11 +595,11 @@ export class CityDecorLayer implements CustomLayerInterface {
       return { x: Math.round(wx((r.minX + r.maxX) / 2)), z: Math.round(wz((r.minZ + r.maxZ) / 2)), seed: f.seed };
     });
     for(const f of footprints){
+      if (++work % 50 === 0) yield;
       if(f.base<.5)this.ground.castWall(f.outer,f.height);
     }
-    const geo = buildingGeometry(footprints);
-    this.buildingMesh.geometry.dispose();
-    this.buildingMesh.geometry = geo;
+    yield;
+    const geo: THREE.BufferGeometry = yield* buildingGeometrySteps(footprints);
 
     // --- Rues : arbres d'alignement, lampadaires, voitures garées, marquages ---
     const roads = streets.filter((f) => HALF_ROAD[f.properties?.class as string] !== undefined && f.properties?.brunnel !== 'tunnel');
@@ -597,6 +617,7 @@ export class CityDecorLayer implements CustomLayerInterface {
       }
 
     for (const f of roads) {
+      if (++work % 3 === 0) yield;
       const cls = f.properties?.class as string;
       const half = HALF_ROAD[cls];
       const avenue = AVENUES.has(cls);
@@ -675,7 +696,8 @@ export class CityDecorLayer implements CustomLayerInterface {
     }
 
     // --- Parcs : bosquets variés et buissons, en grille irrégulière attachée au monde ---
-    for (const f of q('park')) {
+    for (const f of q('park', RADIUS)) {
+      yield;
       const polys = f.geometry.type === 'Polygon' ? [f.geometry.coordinates] : f.geometry.type === 'MultiPolygon' ? f.geometry.coordinates : [];
       for (const poly of polys) {
         const ring = ringOf((poly[0] as number[][]).map(local));
@@ -712,6 +734,7 @@ export class CityDecorLayer implements CustomLayerInterface {
     const seats:Seat[]=[];
     const gap=30;
     for(const f of streets){
+      if (++work % 5 === 0) yield;
       const shape=f.geometry;
       const polys=shape.type==='Polygon'?[shape.coordinates]:shape.type==='MultiPolygon'?shape.coordinates:[];
       for(const poly of polys){
@@ -743,21 +766,16 @@ export class CityDecorLayer implements CustomLayerInterface {
           }
       }
     }
-    this.firs.set(out.fir);
     // When the district exceeds the budget, retain the nearest streets first.
     if(out.garland.length>this.garlands.max){
       const dist=(i:Item)=>i.m.elements[12]**2+i.m.elements[14]**2;
       out.garland.sort((a,b)=>dist(a)-dist(b));
     }
-    this.garlands.set(out.garland);
-    this.decorated=festive;
     const gifts=out.fir.map(({m})=>({x:m.elements[12],z:m.elements[14],radius:1.43*m.elements[5]}));
     const posts=postIndex([...out.tree,...out.pine,...out.poplar,...out.lamp].map(item=>{
       const e=item.m.elements;
       return {x:e[12],z:e[14],radius:.46+.25*e[5]};
     }).concat(gifts));
-    setStreetSpace(this.map,{x:om.x,y:om.y,unit,seats,posts});
-    this.seats.set(out.seats);
     for(const tree of [...out.fir,...out.tree,...out.pine,...out.poplar]){
       const e=tree.m.elements;
       this.ground.shade(e[12],e[14],e[5]*3.1);
@@ -768,17 +786,32 @@ export class CityDecorLayer implements CustomLayerInterface {
     }
     for(const seat of seats)this.ground.shade(seat.x,seat.z,1.65);
     // Les données de transport déjà visibles survivent aux changements de cadrage.
-    const coverage=new Path2D();
-    let covered=false;
+    const coverage:number[]=[];
     for(const key of this.groundTiles.keys()){
       const [layer,z,x,y]=key.split('/');
       if(layer!=='transportation')continue;
       const span=1/2**Number(z);
-      coverage.rect((Number(x)*span-om.x)/unit,(Number(y)*span-om.y)/unit,span/unit,span/unit);
-      covered=true;
+      coverage.push((Number(x)*span-om.x)/unit,(Number(y)*span-om.y)/unit,span/unit,span/unit);
     }
-    this.ground.mesh.visible=streets.length>0;
+    const covered=coverage.length>0;
+    yield;
     this.ground.finish(covered?coverage:null);
+    yield;
+    // Copie de l'atlas préparée par le navigateur pendant que le jeu continue.
+    let atlas:ImageBitmap|HTMLCanvasElement|undefined;
+    this.ground.snapshot().then(image=>{atlas=image;});
+    while(!atlas)yield 'wait';
+
+    // --- Tout change d'un coup : objets, immeubles, sol et repère ---
+    this.firs.set(out.fir);
+    this.garlands.set(out.garland);
+    this.decorated=festive;
+    setStreetSpace(this.map,{x:om.x,y:om.y,unit,seats,posts});
+    this.seats.set(out.seats);
+    this.ground.mesh.visible=streets.length>0;
+    this.ground.apply(atlas);
+    this.buildingMesh.geometry.dispose();
+    this.buildingMesh.geometry = geo;
     this.trees.set(out.tree);
     this.pines.set(out.pine);
     this.poplars.set(out.poplar);
@@ -795,15 +828,31 @@ export class CityDecorLayer implements CustomLayerInterface {
       .multiply(new THREE.Matrix4().makeRotationX(Math.PI/2));
   }
 
+  /** Fait avancer la reconstruction en cours pendant quelques millisecondes au plus. */
+  private step(budgetMs: number): void {
+    if (!this.job) return;
+    const end = performance.now() + budgetMs;
+    do {
+      const r = this.job.next();
+      if (r.done) { this.job = null; return; }
+      if (r.value === 'wait') return;
+    } while (performance.now() < end);
+  }
+
   render(_gl: WebGLRenderingContext | WebGL2RenderingContext, options: maplibregl.CustomRenderMethodInput): void {
     const now = performance.now();
     this.season.refresh(now,this.center.lat,this.center.lng,this.map.getCanvas());
     if(this.decorated!==(this.season.snow.value>0))this.dirty=true;
-    if (this.dirty && now - this.lastBuild > 1500 && (!this.origin || this.map.isSourceLoaded('osm') || now - this.lastBuild > 4500)) {
+    const store = tileStore();
+    const ready = store?.active ? store.covers(this.anchor) : this.map.isSourceLoaded('osm');
+    if (this.dirty && now - this.lastBuild > 1500 && (!this.origin || ready || now - this.lastBuild > 4500)) {
       this.dirty = false;
       this.lastBuild = now;
-      this.rebuild();
+      if (!this.job) this.job = this.rebuild();
+      else this.dirty = true; // une construction est déjà en route : on refera la suivante après
     }
+    // Premier quartier : tout de suite, en entier. Ensuite : quelques ms par image.
+    this.step(this.origin ? 5 : 1000);
     if (!this.origin) return;
     this.camera.projectionMatrix.fromArray(options.defaultProjectionData.mainMatrix as unknown as number[])
       .multiply(this.worldMatrix);

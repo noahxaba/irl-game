@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type {Map as CityMap} from 'maplibre-gl';
+import {paintGround,type GroundPlan,type Lines} from './groundPainter';
 
 export function installSurfaces(map:CityMap):void {
   // Conserver les noms au-dessus du sol en vue carte.
@@ -51,19 +52,38 @@ function materials() {
 // Atlas opaque du quartier. Couleur, limites et grain suivent la même projection.
 export class GroundDetail {
   private canvas=document.createElement('canvas');
-  private ctx:CanvasRenderingContext2D;
-  private mask:THREE.CanvasTexture;
-  private ways=new Map<number,Path2D>();
-  private plazas=new Path2D();
-  private shadows=new Path2D();
-  private feet=new Path2D();
-  private poles=new Path2D();
-  private paths=new Map<number,Path2D>();
-  private shades:number[][]=[];
+  private mask:THREE.Texture<HTMLCanvasElement|ImageBitmap>;
+  /** Plan du prochain atlas, rempli pendant la reconstruction du quartier puis peint d'un coup. */
+  private plan:GroundPlan=emptyPlan();
+  private paths=new Map<number,Lines>();
+  private ways=new Map<number,Lines>();
+  /** Cadrage du prochain atlas : appliqué au maillage seulement quand sa texture est prête. */
+  private next={dx:0,dz:0,width:1};
+  private bitmap:ImageBitmap|null=null;
+  private painter:Worker|null=null;
+  private painted=new Map<number,(image:ImageBitmap|null)=>void>();
+  private request=0;
   readonly mesh:THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>;
   constructor(){
     this.canvas.width=this.canvas.height=SIZE;
-    this.ctx=this.canvas.getContext('2d',{alpha:true})!;
+    // L'atlas se peint dans un fil séparé quand le navigateur le permet (OffscreenCanvas).
+    if(typeof OffscreenCanvas!=='undefined'){
+      try{
+        this.painter=new Worker(new URL('./groundWorker.ts',import.meta.url),{type:'module'});
+        this.painter.onmessage=(e:MessageEvent<{id:number;image?:ImageBitmap;error?:string}>)=>{
+          const done=this.painted.get(e.data.id);
+          this.painted.delete(e.data.id);
+          if(e.data.error){
+            console.warn('[IRL] Atlas du sol peint sur la page.',e.data.error);
+            this.painter?.terminate();
+            this.painter=null;
+          }
+          done?.(e.data.image ?? null);
+        };
+      }catch{
+        this.painter=null;
+      }
+    }
     this.mask=new THREE.CanvasTexture(this.canvas);
     this.mask.flipY=false;
     this.mask.anisotropy=4;
@@ -125,123 +145,96 @@ export class GroundDetail {
     const snap=(v:number)=>Math.round(v/32)*32;
     const dx=(snap(worldX)-worldX)/scale,dz=(snap(worldZ)-worldZ)/scale;
     const width=SPAN/scale, pixels=SIZE/width;
+    this.next={dx,dz,width};
+    this.plan=emptyPlan();
+    this.plan.transform=[pixels,0,0,pixels,SIZE/2-dx*pixels,SIZE/2-dz*pixels];
     this.paths.clear();
-    this.ctx.resetTransform();
-    this.ctx.fillStyle='#e1d1b6';
-    this.ctx.fillRect(0,0,SIZE,SIZE);
-    this.mesh.position.set(dx,0,dz);
-    this.mesh.scale.set(width,1,width);
-    this.ctx.setTransform(pixels,0,0,pixels,SIZE/2-dx*pixels,SIZE/2-dz*pixels);
-    this.shades=[];
     this.ways.clear();
-    this.plazas=new Path2D();
-    this.shadows=new Path2D();
-    this.feet=new Path2D();
-    this.poles=new Path2D();
   }
   terrain(rings:Pt[][],color:string){
-    const path=new Path2D();
-    for(const ring of rings){
-      if(ring.length<3)continue;
-      path.moveTo(...ring[0]);
-      for(let i=1;i<ring.length;i++)path.lineTo(...ring[i]);
-      path.closePath();
-    }
-    this.ctx.fillStyle=color;
-    this.ctx.fill(path,'evenodd');
+    const flat:Lines=[];
+    for(const ring of rings)if(ring.length>=3)pushLine(flat,ring);
+    if(flat.length)this.plan.terrains.push({color,rings:flat});
   }
   path(points:Pt[],width:number){
     if(points.length<2)return;
-    let path=this.paths.get(width);
-    if(!path){path=new Path2D();this.paths.set(width,path);}
-    path.moveTo(...points[0]);
-    for(let i=1;i<points.length;i++)path.lineTo(...points[i]);
+    let lines=this.paths.get(width);
+    if(!lines){lines=[];this.paths.set(width,lines);this.plan.paths.push({width,lines});}
+    pushLine(lines,points);
   }
   road(points:Pt[],half:number){
-    let path=this.ways.get(half);
-    if(!path){path=new Path2D();this.ways.set(half,path);}
-    path.moveTo(...points[0]);
-    for(let i=1;i<points.length;i++)path.lineTo(...points[i]);
+    let lines=this.ways.get(half);
+    if(!lines){lines=[];this.ways.set(half,lines);this.plan.ways.push({half,lines});}
+    pushLine(lines,points);
   }
   plaza(rings:Pt[][]){
-    for(const points of rings){
-      if(points.length<3) continue;
-      this.plazas.moveTo(...points[0]);
-      for(let i=1;i<points.length;i++)this.plazas.lineTo(...points[i]);
-      this.plazas.closePath();
-    }
+    for(const points of rings)if(points.length>=3)pushLine(this.plan.plazas,points);
   }
   // Projection au sol selon la direction du soleil (-40,60,30).
   castWall(points:Pt[],height:number){
     const h=Math.min(height,50), dx=h*2/3, dz=-h*.5;
-    const limit=this.mesh.scale.x*.51+50;
+    const limit=this.next.width*.51+50;
+    const {feet,shadows}=this.plan;
     for(let i=0;i<points.length;i++){
       let [x,z]=points[i], [u,v]=points[(i+1)%points.length];
       if(Math.min(Math.abs(x),Math.abs(u))>limit || Math.min(Math.abs(z),Math.abs(v))>limit)continue;
       // Toutes les faces ont la même orientation pour que leur union ne s'annule pas.
       if((u-x)*dz-(v-z)*dx<0){[x,u]=[u,x];[z,v]=[v,z];}
-      this.feet.moveTo(x,z);this.feet.lineTo(u,v);
-      this.shadows.moveTo(x,z); this.shadows.lineTo(u,v);
-      this.shadows.lineTo(u+dx,v+dz); this.shadows.lineTo(x+dx,z+dz);
-      this.shadows.closePath();
+      feet.push(x,z,u,v);
+      shadows.push(x,z,u,v,u+dx,v+dz,x+dx,z+dz);
     }
   }
   // Six-metre posts project along the same (-40,60,30) sun as the buildings.
   lampShadow(x:number,z:number,scale:number,ax:number,az:number){
-    if(Math.max(Math.abs(x),Math.abs(z))>this.mesh.scale.x*.5+9)return;
+    if(Math.max(Math.abs(x),Math.abs(z))>this.next.width*.5+9)return;
     const a=x+4*scale, b=z-3*scale;
-    this.poles.moveTo(x,z);
-    this.poles.lineTo(a,b);
-    this.poles.lineTo(a+1.3*ax,b+1.3*az);
+    this.plan.poles.push(x,z,a,b,a+1.3*ax,b+1.3*az);
   }
   shade(x:number,z:number,r:number){
-    const limit=this.mesh.scale.x*.51;
-    if(Math.abs(x)<limit && Math.abs(z)<limit)this.shades.push([x,z,r]);
+    const limit=this.next.width*.51;
+    if(Math.abs(x)<limit && Math.abs(z)<limit)this.plan.shades.push(x,z,r);
   }
-  finish(coverage:Path2D|null){
-    const c=this.ctx;
-    c.lineJoin=c.lineCap='round';
-    c.fillStyle=c.strokeStyle='#dbc6a9';
-    c.fill(this.plazas);
-    for(const [width,path] of this.paths){
-      c.lineWidth=width;
-      c.stroke(path);
+  /** Zones où les données sont chargées (rectangles en mètres locaux), ou null pour tout garder. */
+  finish(coverage:number[]|null){
+    this.plan.coverage=coverage;
+  }
+  /**
+   * Peint l'atlas et en rend une copie figée. Dans le fil de dessin, le jeu ne s'arrête pas pendant
+   * que les rues se peignent ; sinon on peint ici puis le navigateur prépare la copie.
+   */
+  async snapshot():Promise<ImageBitmap|HTMLCanvasElement>{
+    if(this.painter){
+      const id=++this.request;
+      const image=await new Promise<ImageBitmap|null>(done=>{
+        this.painted.set(id,done);
+        this.painter!.postMessage({id,plan:this.plan});
+      });
+      if(image)return image;
     }
-    // Une passe par matériau pour unir les carrefours avant de peindre le bitume.
-    const roads=[...this.ways].sort(([a],[b])=>a-b);
-    for(const [color,extra] of [['#d7c9b3',5],['#f5e2c2',1.05],['#756e65',.56],['#545f6a',0]] as const){
-      for(const [half,path] of roads){
-        c.strokeStyle=extra===0 && half>=5?'#465564':color;
-        c.lineWidth=2*half+extra;
-        c.stroke(path);
-      }
+    paintGround(this.canvas.getContext('2d',{alpha:true})!,this.plan);
+    if(typeof createImageBitmap!=='function')return this.canvas;
+    try{
+      return await createImageBitmap(this.canvas,{premultiplyAlpha:'none',colorSpaceConversion:'none',imageOrientation:'none'});
+    }catch{
+      return this.canvas;
     }
-    c.save();
-    c.strokeStyle='#1b273817';c.lineWidth=1.6;c.stroke(this.feet);
-    c.strokeStyle='#16263849';c.lineWidth=.48;c.stroke(this.feet);
-    c.strokeStyle='#18273c74';c.lineWidth=.21;c.stroke(this.poles);
-    c.fillStyle='#142d505c';
-    c.fill(this.shadows);
-    for(const [x,z,r] of this.shades){
-      const a=x+r*.86,b=z-r*.645;
-      const gradient=c.createRadialGradient(a,b,0,a,b,r);
-      gradient.addColorStop(0,'#11243e75');
-      gradient.addColorStop(.58,'#14294550');
-      gradient.addColorStop(1,'#19243900');
-      c.fillStyle=gradient;
-      c.fillRect(a-r,b-r,2*r,2*r);
-      c.fillStyle='#16233865';
-      c.beginPath();c.arc(x,z,.49,0,Math.PI*2);c.fill();
-    }
-    c.restore();
-    // Laisser apparaître la carte de fond jusqu'à réception des voies du secteur voisin.
-    if(coverage){
-      c.save();
-      c.globalCompositeOperation='destination-in';
-      c.fillStyle='#fff';
-      c.fill(coverage);
-      c.restore();
-    }
+  }
+  /** Montre le nouvel atlas et son cadrage, d'un seul coup. */
+  apply(image:ImageBitmap|HTMLCanvasElement){
+    const {dx,dz,width}=this.next;
+    this.mesh.position.set(dx,0,dz);
+    this.mesh.scale.set(width,1,width);
+    this.mask.image=image;
     this.mask.needsUpdate=true;
+    // L'ancienne copie est déjà sur le GPU.
+    this.bitmap?.close();
+    this.bitmap=image instanceof HTMLCanvasElement ? null : image;
   }
+}
+function emptyPlan():GroundPlan{
+  return {size:SIZE,transform:[1,0,0,1,0,0],terrains:[],paths:[],ways:[],plazas:[],feet:[],shadows:[],poles:[],shades:[],coverage:null};
+}
+function pushLine(out:Lines,points:Pt[]){
+  out.push(points.length);
+  for(const [x,z] of points)out.push(x,z);
 }

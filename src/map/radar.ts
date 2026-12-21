@@ -1,3 +1,4 @@
+import {featureNear,sourceFeatures,tileStore} from './tileStore';
 import type {Map as CityMap} from 'maplibre-gl';
 import {distanceMeters,type LngLat} from '../core/geo';
 import type {Site} from './economy';
@@ -27,13 +28,14 @@ export class Radar{
     this.panel.append(this.canvas,this.arrow);
     root.append(this.panel);
     this.base.width=this.base.height=span*density;
-    this.map.on('sourcedata',e=>{if(e.sourceId==='osm' && e.isSourceLoaded)this.dirty=true;});
+    this.map.on('sourcedata',e=>{if(!tileStore()?.active && e.sourceId==='osm' && e.isSourceLoaded)this.dirty=true;});
+    tileStore()?.onTile(()=>{this.dirty=true;});
     // Charger la vue du dessus pendant l'affiche, avant la première image de suivi.
     // Les tuiles derrière le joueur n'appartiennent plus à la vue 3D après le zoom.
     this.map.jumpTo({zoom:16.5,pitch:0});
     this.map.once('load',()=>{
       const center=this.map.getCenter();
-      if(this.map.querySourceFeatures('osm',{sourceLayer:'transportation'}).length){
+      if(sourceFeatures(this.map,'transportation').length){
         this.overview={lng:center.lng,lat:center.lat};
         this.bake(this.overview);
       }
@@ -47,7 +49,7 @@ export class Radar{
     const project=([lng,lat]:number[])=>[(lng-p.lng)*this.ratio,(p.lat-lat)*111320] as const;
     c.setTransform(density,0,0,density,span,span);
     c.fillStyle='#d5d4ce';c.fillRect(-400,-400,800,800);
-    const features=(sourceLayer:string)=>this.map.querySourceFeatures('osm',{sourceLayer});
+    const features=(sourceLayer:string)=>sourceFeatures(this.map,sourceLayer).filter(f=>featureNear(f,p,680));
     const path=(pts:number[][],dest:Path2D)=>{
       if(!pts.length)return;
       dest.moveTo(...project(pts[0]));
