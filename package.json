@@ -12,6 +12,7 @@
   "dependencies": {
     "@fontsource/bebas-neue": "^5.3.1",
     "@fontsource/outfit": "^5.3.1",
+    "@fontsource/pirata-one": "^5.3.1",
     "@mapbox/vector-tile": "^3.0.0",
     "maplibre-gl": "^6.23.0",
     "pbf": "^5.2.1",

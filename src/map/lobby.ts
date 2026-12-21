@@ -3,8 +3,12 @@ import type {Hud} from '../ui/hud';
 import {payout} from './economy';
 import type {DistrictUI} from './district';
 import {skyline} from './skyline';
+import {noelSeason,noelArt,garland} from './noel';
+import {logo} from '../ui/logo';
 import './lobby.css';
 import './street.css';
+import './noel.css';
+import '@fontsource/pirata-one/400.css';
 
 const cash=(n:number)=>'$'+n.toLocaleString('fr-FR');
 function button(text:string,fn:()=>void,cls=''){
@@ -34,8 +38,11 @@ export class Lobby{
   constructor(private hud:Hud,private district:DistrictUI,private build:string,
       private edit:()=>void,private gps:()=>void){
     const {root,menuBtn,actionBtn}=hud;
-    this.intro.innerHTML=skyline()+
-      '<div class="irl-brand"><span>MONDE LIBRE</span><h1>IRL</h1></div>';
+    // Pendant les fêtes, l'affiche habituelle laisse place à l'écran titre de Noël.
+    const noel=noelSeason();
+    this.intro.classList.toggle('noel',noel);
+    this.intro.innerHTML=(noel?noelArt()+garland():skyline())+
+      '<div class="irl-brand"><span>MONDE LIBRE</span><h1>'+logo(noel)+'</h1></div>';
     this.choices.append(div('irl-loading','Chargement de la ville…'));
     this.intro.append(this.choices);
     const date=div('irl-date'),day=div('irl-day'),time=div('irl-time');
