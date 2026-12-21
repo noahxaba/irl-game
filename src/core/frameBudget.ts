@@ -32,6 +32,9 @@ export class FrameBudget {
     return Math.min(MAX_RATIO, window.devicePixelRatio || 1);
   }
 
+  /** Appelé une fois si le jeu rame encore à la résolution la plus basse (on coupe alors les ombres). */
+  onStillSlow: (() => void) | null = null;
+
   constructor(private readonly map: MlMap) {}
 
   /** À appeler une fois par image. */
@@ -47,7 +50,11 @@ export class FrameBudget {
     const ratio = this.map.getPixelRatio();
     const top = this.ceiling;
     if (now - this.lastChange < 4000) return;
-    if (median > SLOW_MS && ratio > MIN_RATIO) {
+    if (median > SLOW_MS && ratio <= MIN_RATIO && this.onStillSlow) {
+      this.onStillSlow();
+      this.onStillSlow = null;
+      this.lastChange = now;
+    } else if (median > SLOW_MS && ratio > MIN_RATIO) {
       if (now - this.raisedAt < 20_000) this.ceiling = ratio - STEP;
       this.set(Math.max(MIN_RATIO, ratio - STEP), now);
       this.fastSince = 0;

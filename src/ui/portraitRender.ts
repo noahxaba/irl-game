@@ -1,19 +1,22 @@
 import * as THREE from 'three';
 import type { Appearance } from '../characters/appearance';
-import { StylizedCharacter } from '../characters/stylized';
+import { createCharacter } from '../characters/factory';
+import { sunsetEnvironment } from '../core/envLight';
 
 /**
  * Portrait du joueur : le haut du corps de son vrai personnage 3D, rendu une fois en image
  * (pas de rendu continu : aucun coût pendant le jeu). Renvoie une image PNG (data URL).
  */
 export async function renderPortrait(a: Appearance, size = 192): Promise<string> {
-  const rig = await StylizedCharacter.create(a, false);
+  const rig = await createCharacter(a, false);
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
   try {
     renderer.setPixelRatio(1);
     renderer.setSize(size, size, false);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     const scene = new THREE.Scene();
+    scene.environment = sunsetEnvironment(renderer);
+    scene.environmentIntensity = 0.45;
     scene.add(new THREE.HemisphereLight(0xfff6df, 0x6f7f96, 1.8));
     const key = new THREE.DirectionalLight(0xffe6bc, 2.2);
     key.position.set(1.2, 2.5, 3);

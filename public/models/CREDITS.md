@@ -13,3 +13,8 @@
   les corps ci-dessus. Converti par `tools/blender/export_moves.py` puis allégé par `tools/anim/slim_moves.mjs`
   (squelette seul, rotations, bassin). Reciblés et calés sur la vitesse en jeu par `src/characters/mocap.ts` ;
   pieds ancrés au sol par `src/characters/footLock.ts`.
+- `people/*.glb` : personnes réalistes (visages, corps, cheveux et vêtements texturés) tirées de la banque
+  « Microsoft Rocketbox » (github.com/microsoft/Microsoft-Rocketbox, licence MIT, © 2020 Microsoft).
+  Converties par `tools/rocketbox/` : squelette renommé comme celui des clips de mouvement, même pose de repos,
+  textures réduites (1024 px, WebP). Vignettes du créateur (`public/ui/people.webp`) recadrées depuis les images
+  d'aperçu de la même banque. Prénoms donnés par le jeu.

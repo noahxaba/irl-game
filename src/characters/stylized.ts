@@ -1254,7 +1254,7 @@ function buildHood(model: THREE.Object3D, m: Marks, color: string): THREE.Object
   return hood;
 }
 
-function groundRing(): THREE.Group {
+export function groundRing(): THREE.Group {
   const g = new THREE.Group();
   const ring = new THREE.Mesh(
     new THREE.RingGeometry(0.85, 1.05, 40),

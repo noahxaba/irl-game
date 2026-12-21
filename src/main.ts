@@ -23,7 +23,7 @@ import { GltfCharacter, ProceduralCharacter } from './characters/rig';
 import { DEFAULT_APPEARANCE, loadAppearance, saveAppearance, type Appearance } from './characters/appearance';
 import { openCreator } from './ui/creator';
 import { HERO_MODEL } from './characters/roster';
-import { StylizedCharacter } from './characters/stylized';
+import { createCharacter } from './characters/factory';
 import { renderPortrait } from './ui/portraitRender';
 import { experience } from './map/economy';
 import { FollowCamera } from './map/camera';
@@ -81,6 +81,11 @@ const map = new maplibregl.Map({
 });
 const camera = new FollowCamera(map, controls, hud.root);
 const frameBudget = new FrameBudget(map);
+// Téléphone trop juste même en baissant la résolution : on retire les ombres portées des immeubles.
+frameBudget.onStillSlow = () => {
+  decor.shadows.setEnabled(false);
+  console.info('[IRL] Ombres du soleil coupées pour garder la fluidité.');
+};
 // Données du quartier préchargées autour du joueur et sur sa trajectoire (décor, rues, mini-carte).
 const tiles = new TileStore(map);
 setTileStore(tiles);
@@ -93,15 +98,19 @@ const decor = new CityDecorLayer(player.position);
 const roads = new RoadNetwork(map, player.position);
 player.nav = roads;
 // Accès de débogage depuis la console du navigateur.
-(window as unknown as { __irl: unknown }).__irl = { map, player, roads, decor, tiles, frameBudget };
+(window as unknown as { __irl: unknown }).__irl = { map, player, roads, decor, tiles, frameBudget, camera };
 /** Après un départ ou une téléportation : se poser sur la rue la plus proche dès que les rues sont chargées. */
 let snapToStreet = true;
 let appearance: Appearance = loadAppearance() ?? DEFAULT_APPEARANCE;
 /** Personnage chargé (stylisé ou détaillé) : il change d'apparence sans être reconstruit. */
 const heroMode = new URLSearchParams(location.search).get('hero');
 let gltfRig: { applyAppearance(a: Appearance): void } | null = null;
+/** Le héros est-il une personne réaliste (true) ou le personnage dessin animé (false) ? */
+let heroRealistic: boolean | null = null;
+let heroLoad = 0;
 function applyAppearance(a: Appearance): void {
-  if (gltfRig) gltfRig.applyAppearance(a);
+  if (gltfRig && heroRealistic !== null && heroRealistic !== !!a.person) void loadStyledHero(a);
+  else if (gltfRig) gltfRig.applyAppearance(a);
   else avatar.setRig(new ProceduralCharacter(a));
   hud.setProfile(a);
   schedulePortrait(a);
@@ -168,22 +177,29 @@ async function teleportToGps(): Promise<boolean> {
 }
 
 /**
- * Le héros (comme les passants) est le personnage stylisé : corps lisse de base + vêtements,
- * cheveux et baskets construits en code, animé par le moteur de démarche.
+ * Le héros est une vraie personne réaliste choisie dans le créateur (avatars Rocketbox, voir realistic.ts),
+ * ou le personnage stylisé réglable (style « Dessin animé »), animés par les mêmes mouvements capturés.
  * ?hero=detaille reprend l'ancien modèle MakeHuman (public/models/hero.glb), ?hero=simple le personnage simple.
  * Pour tester un autre modèle sans le publier : ajoute ?model=<adresse du .glb> au lien.
  */
 const modelOverride = new URLSearchParams(location.search).get('model');
+/** Personne réaliste (si choisie) ou personnage dessin animé. */
+async function loadStyledHero(a: Appearance): Promise<void> {
+  const id = ++heroLoad;
+  heroRealistic = !!a.person;
+  try {
+    const rig = await createCharacter(a);
+    if (id !== heroLoad) return rig.dispose?.();
+    gltfRig = rig;
+    avatar.setRig(rig);
+  } catch (err) {
+    console.warn('[IRL] Personnage non chargé, personnage provisoire conservé.', err);
+  }
+}
 async function loadHeroModel(): Promise<void> {
   if (heroMode === 'simple') return;
   if (modelOverride === null && heroMode !== 'detaille') {
-    try {
-      const rig = await StylizedCharacter.create(appearance);
-      gltfRig = rig;
-      avatar.setRig(rig);
-    } catch (err) {
-      console.warn('[IRL] Personnage stylisé non chargé, personnage provisoire conservé.', err);
-    }
+    await loadStyledHero(appearance);
     return;
   }
   const url = modelOverride ?? HERO_MODEL.url;
