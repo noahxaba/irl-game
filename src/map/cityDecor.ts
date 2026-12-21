@@ -1,3 +1,5 @@
+import { ParkedCars } from './parkedCars';
+import { bays, carPosts, selectCars, type Car } from './parking';
 import { celebrationTree, streetLights } from './festive';
 import { Season } from './season';
 import {StreetSpace,setStreetSpace,postIndex,type Seat} from './streetSpace';
@@ -326,6 +328,7 @@ export class CityDecorLayer implements CustomLayerInterface {
   private renderer!: THREE.WebGLRenderer;
   private readonly scene = new THREE.Scene();
   private readonly season = new Season(this.scene);
+  private readonly parking = new ParkedCars();
   private readonly firs = new Kind(celebrationTree(this.season.pool),48);
   private readonly garlands = new Kind(streetLights(),96);
   private decorated=false;
@@ -380,7 +383,7 @@ export class CityDecorLayer implements CustomLayerInterface {
     this.anchor = start;
     this.buildingMesh.frustumCulled = false;
     for (const k of [this.trees, this.pines, this.poplars, this.bushes, this.lamps, this.seats, this.stripes, this.roofProps]) this.scene.add(k.group);
-    this.scene.add(this.ground.mesh, this.buildingMesh,this.firs.group,this.garlands.group);
+    this.scene.add(this.ground.mesh, this.buildingMesh,this.firs.group,this.garlands.group,this.parking.group);
     const {night,snow}=this.season;
     Object.assign(this.ground.mesh.material.uniforms,{uNight:night,uSnow:snow});
     buildingView.uNight=night;
@@ -604,6 +607,7 @@ export class CityDecorLayer implements CustomLayerInterface {
     // --- Rues : arbres d'alignement, lampadaires, voitures garées, marquages ---
     const roads = streets.filter((f) => HALF_ROAD[f.properties?.class as string] !== undefined && f.properties?.brunnel !== 'tunnel');
     // Carrefours : extrémités de lignes partagées par au moins 3 tronçons.
+    const candidates:Car[]=[];
     const space = new StreetSpace();
     const ends = new Map<string, number>();
     const endKey = (p: Pt) => `${Math.round(wx(p[0]))},${Math.round(wz(p[1]))}`;
@@ -658,6 +662,13 @@ export class CityDecorLayer implements CustomLayerInterface {
             if (near([p.x, p.z]) && free(p.x, p.z, 3, 'dash')) put(out.stripe, p.x, 0, p.z, Math.atan2(p.dx, p.dz), 0.22, 1, 3);
           }
         // Mobilier le long des trottoirs.
+        if(avenue && cls!=='trunk' && !f.properties?.brunnel &&
+           !f.properties?.ramp && !f.properties?.roundabout){
+          const way=String(f.properties?.oneway??'');
+          bays(candidates,total,half,at,wr,
+            (x,z,r)=>buildings.hits(x,z,r),(x,z,r)=>space.hits(x,z,r),
+            way==='-1'?-1:way==='1'||way==='yes'?1:0);
+        }
         let lastLamp:Pt|undefined;
         const step = avenue ? 13 : 24;
         for (let d = step / 2, i = 0; d < total; d += step, i++) {
@@ -772,10 +783,13 @@ export class CityDecorLayer implements CustomLayerInterface {
       out.garland.sort((a,b)=>dist(a)-dist(b));
     }
     const gifts=out.fir.map(({m})=>({x:m.elements[12],z:m.elements[14],radius:1.43*m.elements[5]}));
+    const cars=selectCars(candidates);
+    const obstacles=carPosts(cars);
+    for(const c of obstacles)this.ground.shade(c.x,c.z,1.18);
     const posts=postIndex([...out.tree,...out.pine,...out.poplar,...out.lamp].map(item=>{
       const e=item.m.elements;
       return {x:e[12],z:e[14],radius:.46+.25*e[5]};
-    }).concat(gifts));
+    }).concat(gifts,obstacles));
     for(const tree of [...out.fir,...out.tree,...out.pine,...out.poplar]){
       const e=tree.m.elements;
       this.ground.shade(e[12],e[14],e[5]*3.1);
@@ -803,6 +817,7 @@ export class CityDecorLayer implements CustomLayerInterface {
     while(!atlas)yield 'wait';
 
     // --- Tout change d'un coup : objets, immeubles, sol et repère ---
+    this.parking.set(cars);
     this.firs.set(out.fir);
     this.garlands.set(out.garland);
     this.decorated=festive;
