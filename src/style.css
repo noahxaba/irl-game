@@ -115,6 +115,10 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #f3c6d3; col
 .swatches, .chips { display: flex; flex-wrap: wrap; gap: 8px; }
 .swatch { width: 34px; height: 34px; border-radius: 50%; border: 2px solid var(--violet-deep); cursor: pointer; padding: 0; }
 .swatch.on { box-shadow: 0 0 0 3px #fff, 0 0 0 5px var(--violet-deep); }
+/* Pastille « couleur d'origine » : garde la teinte du modèle choisi. */
+.swatch-orig { background: conic-gradient(#f2c9a0, #6a4a3a, #c94f7c, #3d6fa8, #f2c9a0); position: relative; }
+.swatch-orig::after { content: "\21BA"; position: absolute; inset: 0; display: grid; place-items: center; color: #fff; font-weight: 800; text-shadow: 0 1px 2px #000; }
+.creator-note { font-size: 13px; opacity: 0.8; margin: 4px 0 10px; }
 .slider { width: 100%; accent-color: #ff6fa3; height: 28px; }
 /* Galerie des personnes réalistes : vignettes du visage tirées d'une seule image (10 colonnes × 4 lignes). */
 .people { display: grid; grid-template-columns: repeat(auto-fill, minmax(68px, 1fr)); gap: 8px; }

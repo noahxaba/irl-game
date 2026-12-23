@@ -3,6 +3,8 @@
  * (github.com/microsoft/Microsoft-Rocketbox, licence MIT), convertis par tools/rocketbox/convert.sh
  * en public/models/people/<id>.glb. Les prénoms sont les nôtres.
  */
+import { HAIR_IN_HEAD, HAIR_PAINTED, SKULLS } from './skulls';
+
 export type Person = { id: string; name: string; sex: 'f' | 'm'; src: string };
 
 export const PEOPLE: Person[] = [
@@ -52,4 +54,23 @@ export const DEFAULT_PERSON = 'm04';
 
 export function personById(id: string | undefined): Person {
   return PEOPLE.find((p) => p.id === id) ?? PEOPLE.find((p) => p.id === DEFAULT_PERSON)!;
+}
+
+/** Coiffures qui ne se détachent pas du visage : couvre-chef (voile, casquette) ou cheveux modelés dans la tête (afro, carrés, cheveux longs). */
+const FIXED_HAIR = new Set(['f10', 'm04', 'm18', 'm19', 'm21', ...HAIR_IN_HEAD]);
+
+/** Visage et coiffure séparables (f16 est d'un seul tenant). */
+export function mixable(id: string): boolean {
+  return id in SKULLS;
+}
+
+/** Coiffures qu'on peut poser sur le visage `face` : la sienne, puis celles dont le crâne a la même taille. */
+export function hairsFor(face: string): string[] {
+  const f = SKULLS[face];
+  if (!f || FIXED_HAIR.has(face)) return [face];
+  const r = (a: number, b: number) => Math.abs(a / b - 1);
+  return [face, ...Object.keys(SKULLS).filter((h) => {
+    const s = SKULLS[h];
+    return h !== face && !FIXED_HAIR.has(h) && !HAIR_PAINTED.has(h) && r(s[0], f[0]) < 0.08 && r(s[1], f[1]) < 0.1 && r(s[2], f[2]) < 0.08;
+  })];
 }
