@@ -66,7 +66,10 @@ export class FollowCamera {
     let want=0;
     if(!this.manual && this.align===null && this.mode!==2 && player.speed>1.2){
       const run=Math.min(1,player.speed/8);
-      if(i.travelBearing!==null){
+      if(player.driving){
+        const d=((player.heading-this.bearing+540)%360)-180;
+        want=clamp(d*5,-145,145);
+      }else if(i.travelBearing!==null){
         // Trajet après un toucher : se caler doucement sur l'itinéraire un peu plus loin.
         const d=((i.travelBearing-this.bearing+540)%360)-180;
         want=clamp(d*1.6,-90,90)*(.5+.5*run);
@@ -103,7 +106,7 @@ export class FollowCamera {
     this.east+=(player.velocity.east*lead-this.east)*follow;
     this.north+=(player.velocity.north*lead-this.north)*follow;
     this.pitch += (this.targetPitch - this.pitch) * k;
-    this.zoom += (this.targetZoom - this.zoom) * k;
+    this.zoom += (this.targetZoom - (player.driving&&this.mode!==2?.45+.35*Math.min(1,player.speed/28):0) - this.zoom) * k;
     const edit = this.focusZoom !== null;
     const c = edit ? player.position : offsetMeters(player.position,this.east,this.north);
     // Redresser progressivement la vue d'ensemble pour garder le joueur devant les toits.

@@ -196,13 +196,13 @@ export class RoadNetwork implements Navigator {
     return Infinity;
   }
 
-  constrain(from: LngLat, to: LngLat): LngLat {
+  constrain(from: LngLat, to: LngLat, radius=.49): LngLat {
     if (!this.ready) return to;
     const [px,pz]=this.toLocal(from);
     const [tx,tz]=this.toLocal(to);
     let [x,z]=avoidPosts(this.map,this.om,px,pz,tx,tz);
     const near=this.wallCells.get(Math.floor(x/CELL)+','+Math.floor(z/CELL))??[];
-    const radius=.49;
+
     const inside=(rings:Area[],a:number,b:number)=>
       inArea(rings[0],a,b) && !rings.some((r,i)=>i>0 && inArea(r,a,b));
     if(seatContact(this.map,this.om,px,pz,x,z)){

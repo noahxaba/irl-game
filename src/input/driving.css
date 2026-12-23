@@ -1,0 +1,9 @@
+#hud .drive-panel{position:absolute;inset:auto 10px calc(148px + env(safe-area-inset-bottom)) 10px;display:flex;gap:6px;pointer-events:none;align-items:end}
+#hud .drive-panel[hidden],#hud:has(.overlay,.creator) .drive-panel,#hud:has(.drive-panel:not([hidden])) [aria-label="Course automatique"]{display:none}
+#hud .drive-panel button,#hud .drive-panel output{border:2px solid #101311;border-radius:12px;background:#141817e8;color:#fffbed;font:700 15px Outfit,sans-serif;box-shadow:0 2px 0 #111,0 0 0 1px #fff9}
+#hud .drive-panel button{height:66px;width:min(19vw,72px);pointer-events:auto;touch-action:none;user-select:none;-webkit-touch-callout:none}
+#hud .drive-panel button:active{transform:translateY(3px);filter:brightness(1.35)}
+#hud .drive-panel .drive-brake{margin-left:auto;background:#a33229}
+#hud .drive-panel .drive-gas,#hud .dq-card .drive-start{background:#ffcb48;color:#101310}
+#hud .drive-panel .drive-exit{position:absolute;right:0;bottom:78px;height:40px}
+#hud .drive-panel output{position:absolute;bottom:78px;left:0;padding:9px 12px;font-variant-numeric:tabular-nums}
