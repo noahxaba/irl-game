@@ -6,8 +6,7 @@ import {shops,type District,type Site} from './economy';
 
 // Les emplacements sont calculés une seule fois après le placement du joueur.
 // On teste différents axes de promenade puis on privilégie les voies proches.
-export function plan(home:LngLat,map:CityMap,roads:RoadNetwork):District{
-  const sites:Site[]=[];
+function place(home:LngLat,roads:RoadNetwork,sites:Site[],ids:number[]){
   const phase=Math.random()*Math.PI*2;
   const candidates:{p:LngLat;angle:number;r:number;cost:number}[]=[];
   for(let i=0;i<32;i++){
@@ -24,8 +23,9 @@ export function plan(home:LngLat,map:CityMap,roads:RoadNetwork):District{
       }
     }
   }
-  for(const [shop,r] of [8,36,60,78].entries()){
-    const angle=phase+shop*2.4;
+  for(const shop of ids){
+    const r=[8,36,60,78,42,54][shop];
+    const angle=shop>=4?(shop===4?1:-1)*Math.PI/2:phase+shop*2.4;
     let best=Infinity,point:LngLat|undefined;
     for(const c of candidates){
       if(shop===0 && c.r>9)continue;
@@ -44,8 +44,30 @@ export function plan(home:LngLat,map:CityMap,roads:RoadNetwork):District{
         }
       }
     }
+    // Si les rues sont saturées, privilégier un point accessible même plus proche.
+    if(!point&&shop>=4){
+      let gap=0;
+      for(const c of candidates){
+        const d=Math.min(c.r,...sites.map(s=>distanceMeters(s,c.p)));
+        if(d>gap){point=c.p;gap=d;}
+      }
+    }
     sites.push({...point??offsetMeters(home,r*Math.sin(angle),r*Math.cos(angle)),shop,label:shops[shop].name});
   }
+}
+
+// Migration locale à la première visite, sans déplacer les anciens points ni les colis.
+export function addStores(area:District,spawn:LngLat,roads:RoadNetwork):District{
+  const missing=[4,5].filter(id=>!area.sites.some(s=>s.shop===id));
+  if(!missing.length)return area;
+  const sites=area.sites.slice();
+  place(spawn,roads,sites,missing);
+  return {...area,sites};
+}
+
+export function plan(home:LngLat,map:CityMap,roads:RoadNetwork):District{
+  const sites:Site[]=[];
+  place(home,roads,sites,[0,1,2,3,4,5]);
   // Des commerces locaux complètent les quatre adresses fictives quand la carte les renseigne.
   const extras:Site[]=[];
   for(const f of sourceFeatures(map,'poi')){
@@ -62,7 +84,7 @@ export function plan(home:LngLat,map:CityMap,roads:RoadNetwork):District{
   }
   extras.sort((a,b)=>distanceMeters(home,a)-distanceMeters(home,b));
   for(const e of extras){
-    if(sites.length>=8)break;
+    if(sites.length>=10)break;
     if(sites.every(s=>distanceMeters(e,s)>28&&s.label!==e.label))sites.push(e);
   }
   return {home:{...home},sites};

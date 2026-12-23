@@ -34,3 +34,11 @@
 .dq-card button:disabled{opacity:.55;cursor:default}
 .dq-card button:active:not(:disabled){filter:brightness(1.4)}
 @media(max-height:500px){.dq-layer .dq-enter{bottom:80px}.dq-layer .dq-guide{top:12px;left:42%}.dq-card{max-height:96dvh}}
+
+#hud .irl-radar button[data-kind="4"]:not(.selected),#hud .dq-pin[data-kind="4"]:not(.chosen){background:#ff9160}
+#hud .irl-radar button[data-kind="5"]:not(.selected),#hud .dq-pin[data-kind="5"]:not(.chosen){background:#65e2ed}
+#hud .dq-pin .store-sign{position:absolute;bottom:calc(100% + 4px);left:50%;transform:translateX(-50%) skew(-6deg);padding:3px 7px;background:#101313;color:var(--tone);border:1px solid currentColor;border-radius:4px;box-shadow:0 2px 4px #0008;font:900 12px/1.1 Outfit,sans-serif;letter-spacing:1px;text-transform:uppercase}
+#hud .store-stage{display:grid;place-items:center;aspect-ratio:2;overflow:hidden;border-radius:12px;background:radial-gradient(ellipse at 50% 80%,color-mix(in srgb,var(--tone) 40%,#202638),#151a22 76%);border-bottom:3px solid var(--tone)}
+#hud .store-stage canvas{display:block;width:100%;height:auto;touch-action:none;cursor:grab;filter:drop-shadow(0 10px 6px #0008)}
+#hud .store-nav{display:flex;align-items:center;justify-content:space-between;margin-top:8px;font-size:17px}
+#hud .store-nav .store-step{width:44px;height:44px;background:#313432;font-size:28px;border-radius:9px}

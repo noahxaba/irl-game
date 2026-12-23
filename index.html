@@ -4,13 +4,14 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
     <meta http-equiv="Cache-Control" content="no-cache" />
-    <meta name="theme-color" content="#27244f" />
+    <meta name="theme-color" content="#061629" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-title" content="IRL" />
     <link rel="manifest" href="./irl.webmanifest" />
     <title>IRL</title>
+    <link rel="preload" as="image" href="./src/art/paris-noel.png" />
     <style>
       /* Écran d'accueil iPhone (iOS 18 à 26, barre d'état translucide) : iOS démarre
          l'app avec une fenêtre plus courte que l'écran, de la hauteur de la barre
@@ -24,17 +25,8 @@
           min-height: min(100lvh, calc(100% + env(safe-area-inset-top, 0px)));
         }
       }
-      /* Match the SVG's own 480:1000 viewport even when dvh differs from the HUD. */
-      body #hud .irl-intro {background:linear-gradient(#27244f,#091725)}
-      body #hud .irl-intro .irl-art {
-        width:auto;
-        height:100%;
-        aspect-ratio:480 / 1000;
-        max-width:none;
-        overflow:visible;
-      }
       html:has(.irl-intro), html:has(.irl-intro) body {
-        background-color:#27244f;
+        background-color:#061629;
       }
     </style>
     <script>

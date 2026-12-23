@@ -6,7 +6,7 @@ type Ring=[number,number,number,number]; // height, half-width, rear, front
 
 // One indexed-by-instance body and trim batch per silhouette. All parts are
 // constructed once in local metres. The nose points down local +Z.
-function model(kind:number){
+export function model(kind:number){
   const high=kind===2, compact=kind===0;
   const length=compact?1.91:2.2, roof=high?1.7:compact?1.48:1.41;
   const rear=compact?-1.48:high?-1.76:-1.35;

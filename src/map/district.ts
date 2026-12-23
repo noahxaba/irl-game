@@ -3,8 +3,9 @@ import {Radar} from './radar';
 import type {Map as CityMap} from 'maplibre-gl';
 import {bearingDeg,distanceMeters,type LngLat} from '../core/geo';
 import type {RoadNetwork} from './roads';
-import {plan} from './quarter';
-import {shops,items,range,key,restore,fresh,transact,payout,type Action,type Save,type District,type Look} from './economy';
+import {preview} from './showroom';
+import {plan,addStores} from './quarter';
+import {shops,catalog,items,range,key,restore,fresh,transact,payout,type Action,type Save,type District,type Look} from './economy';
 import './district.css';
 
 const money=(n:number)=>'$'+n.toLocaleString('fr-FR');
@@ -107,9 +108,9 @@ export class DistrictUI{
     this.layer.hidden=true;
     this.layer.append(this.wallet,this.prompt,this.guide);
     hud.append(this.layer);
-    this.panel.onclick=e=>{if(e.target===this.panel)this.panel.remove();};
+    this.panel.onclick=e=>{if(e.target===this.panel)this.dismiss();};
     window.addEventListener('keydown',e=>{
-      if(e.key==='Escape'&&this.panel.isConnected)this.panel.remove();
+      if(e.key==='Escape'&&this.panel.isConnected)this.dismiss();
     });
   }
   private commit(next:Save){
@@ -120,10 +121,11 @@ export class DistrictUI{
     this.raw=raw;this.data=next;
   }
   private start(){
-    let area=this.data.areas.find(a=>distanceMeters(a.home,this.pos)<1200);
-    if(!area){
-      area=plan(this.pos,this.map,this.roads);
-      try{this.commit({...this.data,areas:[area,...this.data.areas]});}
+    const old=this.data.areas.filter(a=>distanceMeters(a.home,this.pos)<1200)
+      .sort((a,b)=>distanceMeters(a.home,this.pos)-distanceMeters(b.home,this.pos))[0];
+    const area=old?addStores(old,this.pos,this.roads):plan(this.pos,this.map,this.roads);
+    if(area!==old){
+      try{this.commit({...this.data,areas:[area,...this.data.areas.filter(a=>a!==old)]});}
       catch{this.warning='Impossible de sauvegarder. Achats suspendus.';}
     }
     this.area=area;
@@ -133,6 +135,11 @@ export class DistrictUI{
       pin.setAttribute('aria-label',s.label);
       pin.style.setProperty('--tone',shops[s.shop].color);
       pin.append(stamp(shopMarks[s.shop]));
+      if(s.shop>=4){
+        pin.dataset.kind=String(s.shop);
+        pin.append(el('span','store-sign',s.label));
+        pin.setAttribute('aria-label',s.label+' · '+shops[s.shop].kind);
+      }
       this.layer.prepend(pin);return pin;
     });
     this.target=this.data.job?area.sites.findIndex(t=>distanceMeters(t,this.data.job!)<1):-1;
@@ -153,7 +160,7 @@ export class DistrictUI{
     if(this.amount.textContent!==amount)this.amount.textContent=amount;
     this.radar.update(p,this.area.sites,this.target);
     this.near=-1;
-    const used:{x:number;y:number}[]=[];
+    const used:{x:number;y:number;sign:boolean}[]=[];
     const sites=this.area.sites;
     const indexes=sites.map((_,i)=>i).sort((a,b)=>a===this.target?-1:b===this.target?1:
       distanceMeters(p,sites[a])-distanceMeters(p,sites[b]));
@@ -162,10 +169,10 @@ export class DistrictUI{
       if(d<=range&&this.near<0)this.near=i;
       const {x,y}=this.map.project([site.lng,site.lat]);
       const h=y-36;
-      pin.hidden=d<4||d>300||x<23||x>innerWidth-23||h<Math.max(220,innerHeight*.29)||h>innerHeight-100||
-        (x>innerWidth-85&&h<innerHeight*.48)||used.some(q=>Math.hypot(x-q.x,h-q.y)<46);
+      pin.hidden=d<4||d>300||Math.min(x,innerWidth-x)<(site.shop>=4?37:23)||h<Math.max(220,innerHeight*.29)+(site.shop>=4?22:0)||h>innerHeight-100||
+        (x>innerWidth-85&&h<innerHeight*.48)||used.some(q=>Math.hypot(x-q.x,h-q.y)<(q.sign||site.shop>=4?67:46));
       if(!pin.hidden){
-        used.push({x,y:h});
+        used.push({x,y:h,sign:site.shop>=4});
         pin.style.transform='translate('+Math.round(x-18)+'px,'+Math.round(h-18)+'px)';
         pin.classList.toggle('chosen',this.target===i);
       }
@@ -179,12 +186,18 @@ export class DistrictUI{
       this.arrow.style.transform='rotate('+(bearingDeg(p,dest)-this.map.getBearing())+'deg)';
     }
   }
-  private show(page:Page|number,message=''){
+  private release?:()=>void;
+  private dismiss(){
+    this.release?.();this.release=undefined;
+    this.panel.remove();
+  }
+  private show(page:Page|number,message='',selected=-1){
+    this.release?.();this.release=undefined;
     const s=this.data;
     const card=el('section','dq-card');
     const site=typeof page==='number'?this.area.sites[page]:null;
     const title=site?site.label:String(page);
-    const close=()=>{this.panel.remove();this.last=-Infinity;};
+    const close=()=>{this.dismiss();this.last=-Infinity;};
     const head=el('div','dq-head');
     const exit=button('×',close,'dq-close');exit.setAttribute('aria-label','Fermer');
     head.append(el('h2','',title),exit);
@@ -205,11 +218,35 @@ export class DistrictUI{
           close();return;
         }
         if(a.type==='deliver'||a.type==='cancel')this.target=-1;
-        this.show(page,text);
+        this.show(page,text,a.type==='purchase'?a.id:-1);
       }catch(e){this.show(page,(e as Error).message);}
     };
     const row=(label:string,right:string,click:()=>void,disabled=false)=>{
       const b=button(label,click);b.append(el('b','',right));b.disabled=disabled;card.append(b);return b;
+    };
+    const display=(list:typeof catalog,buy:boolean)=>{
+      let cursor=Math.max(0,list.findIndex(x=>x.id===selected));
+      const stage=el('div','store-stage'),nav=el('div','store-nav');
+      const info=el('strong'),slot=el('div');
+      const paint=()=>{
+        this.release?.();
+        const item=list[cursor],owned=s.gear.includes(item.id);
+        stage.style.setProperty('--tone',shops[item.shop].color);
+        this.release=preview(stage,item);
+        info.textContent=item.name+' · '+(cursor+1)+' / '+list.length;
+        slot.replaceChildren(el('p','',item.kind+' · Glisse pour tourner'));
+        if(buy){
+          const b=button(owned?'Dans le sac':s.cash<item.price?'Espèces insuffisantes':'Acheter',()=>act({type:'purchase',id:item.id}));
+          b.append(el('b','',money(item.price)));
+          b.disabled=owned||s.cash<item.price||!!this.warning;
+          slot.append(b);
+        }
+      };
+      const turn=(d:number)=>{cursor=(cursor+d+list.length)%list.length;paint();};
+      const prev=button('‹',()=>turn(-1),'store-step'),next=button('›',()=>turn(1),'store-step');
+      prev.setAttribute('aria-label','Modèle précédent');next.setAttribute('aria-label','Modèle suivant');
+      if(list.length>1)nav.append(prev,info,next);else nav.append(info);
+      card.append(stage,nav,slot);paint();
     };
     const guide=(i:number)=>{this.target=i;close();};
     if(page==='Quartier'){
@@ -229,19 +266,28 @@ export class DistrictUI{
     }else if(page==='Sac'){
       note(s.jobs+' livraison(s) effectuée(s) · Prime actuelle +'+money(payout(s)-150));
       if(s.job)note('Colis à remettre à '+s.job.label);
-      if(!s.bag.some(Boolean))note('Ton sac est vide. Passe à l’épicerie ou au café.');
+      if(!s.gear.length&&!s.bag.some(Boolean))note('Ton sac est vide. Passe à l’épicerie ou au café.');
       s.bag.forEach((n,id)=>{if(n)row(items[id].name+' × '+n,id===2?'Équipé':s.boost?'Bonus actif':'Utiliser +'+money(items[id].bonus),
         ()=>act({type:'use',id}),id===2||!!s.boost);});
+      if(s.gear.length){
+        card.append(el('h3','','Mes armes et véhicules'));
+        display(catalog.filter(x=>s.gear.includes(x.id)),false);
+      }
       if(s.log.length)card.append(el('h3','','Dernières opérations'));
       s.log.slice(0,6).forEach(line=>note(line.replace(/(\d+) €/g,(_,n)=>'$'+n)));
     }else if(site&&typeof page==='number'){
       const here=distanceMeters(this.pos,site)<=range;
-      note(shops[site.shop].kind+(page>=4?' · Adresse réelle, offres fictives':''));
+      note(shops[site.shop].kind+(page>=4&&site.shop<4?' · Adresse réelle, offres fictives':''));
       if(!here)row('Me guider',Math.ceil(distanceMeters(this.pos,site))+' m',()=>guide(page));
       if(s.job&&distanceMeters(s.job,site)<1)row('Remettre le colis','+'+money(payout(s)),()=>act({type:'deliver'}),!here);
       if(site.shop===1){
         note(s.job?'Colis en cours pour '+s.job.label:'Retire un colis et remets-le en main propre au commerce indiqué.');
         row('Prendre un colis','+'+money(payout(s)),()=>act({type:'take'}),!here||!!s.job);
+      }else if(site.shop>=4){
+        if(here){
+          display(catalog.filter(x=>x.shop===site.shop),true);
+          note('Collection 3D · '+(site.shop===4?'Tir':'Conduite')+' à venir.');
+        }
       }else if(site.shop===3){
         for(const n of [50,200])row('Déposer',money(n),()=>act({type:'bank',deposit:n}),!here||s.cash<n);
         for(const n of [50,200])row('Retirer',money(n),()=>act({type:'bank',deposit:-n}),!here||s.bank<n);
