@@ -1,0 +1,32 @@
+/* Logo IRL dessiné (SVG) : remplace le titre en police. */
+#hud .irl-intro .irl-brand{transform:none;display:flex;flex-direction:column;align-items:center;top:max(calc(env(safe-area-inset-top) + 10px),5%)}
+#hud .irl-brand span{transform:rotate(-6deg) skew(-8deg);margin-bottom:-2px;position:relative;z-index:1}
+#hud .irl-intro .irl-brand h1{font-size:0;line-height:0;-webkit-text-stroke:0;text-shadow:none}
+.irl-logo-art{width:min(84vw,calc(34vh * 400 / 296));height:auto;overflow:visible;filter:drop-shadow(0 8px 14px #120c2a66)}
+.irl-intro.noel .irl-logo-art{width:min(86vw,calc(30vh * 400 / 296))}
+
+/* Écran titre de Noël : couleurs plus froides en bas, neige qui tombe, cadre de guirlande. */
+#hud .irl-intro.noel{background:#2a2558}
+.irl-intro.noel:after{background:linear-gradient(transparent 58%,#2a22554d 70%,#1a1638e6 90%,#141130)}
+.irl-intro.noel .irl-brand span{background:#d42c41;color:#fff4dc;box-shadow:0 0 0 3px #17122c}
+#hud .irl-intro.noel .irl-primary{background:#ffd36e;box-shadow:0 4px 0 #8f1530}
+#hud .irl-intro.noel .irl-secondary{background:#1f1a45cc}
+.irl-snow{position:absolute;inset:-20% 0 0;z-index:-1;pointer-events:none;
+  background-image:radial-gradient(2.5px 2.5px at 20px 30px,#fff,transparent),radial-gradient(2px 2px at 90px 110px,#ffffffd0,transparent),radial-gradient(3px 3px at 150px 60px,#fff,transparent),radial-gradient(1.5px 1.5px at 60px 170px,#ffffffb0,transparent),
+    radial-gradient(4px 4px at 40px 80px,#fff,transparent),radial-gradient(3px 3px at 130px 200px,#ffffffd8,transparent);
+  background-size:180px 220px,180px 220px,180px 220px,180px 220px,260px 300px,260px 300px;
+  animation:irl-snow 9s linear infinite}
+@keyframes irl-snow{to{background-position:30px 220px,10px 220px,40px 220px,20px 220px,-40px 300px,-20px 300px}}
+.irl-garland{position:absolute;inset:0;pointer-events:none;z-index:2}
+.irl-garland i{position:absolute;filter:drop-shadow(0 2px 3px #0008)}
+.irl-garland .g-top,.irl-garland .g-bottom{left:0;right:0;height:17px;background:var(--g-h) 0 50%/auto 100% repeat-x}
+.irl-garland .g-top{top:0;border-bottom:3px solid #d42c41}
+.irl-garland .g-bottom{bottom:0;border-top:3px solid #d42c41}
+.irl-garland .g-left,.irl-garland .g-right{top:0;bottom:0;width:12px;background:var(--g-v) 50% 0/100% auto repeat-y}
+.irl-garland .g-left{left:0;border-right:3px solid #d42c41}
+.irl-garland .g-right{right:0;border-left:3px solid #d42c41}
+.irl-garland .g-holly{position:absolute;width:74px;height:74px;filter:drop-shadow(0 3px 4px #0007)}
+.irl-garland .g-holly svg{width:100%;height:100%}
+.irl-garland .g-tl{left:-4px;top:max(-4px,calc(env(safe-area-inset-top) - 30px))}
+.irl-garland .g-tr{right:-4px;top:max(-4px,calc(env(safe-area-inset-top) - 30px));transform:scaleX(-1)}
+@media(prefers-reduced-motion:reduce){.irl-snow{animation:none}}
