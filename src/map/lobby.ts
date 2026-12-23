@@ -2,9 +2,10 @@ import {stamp as icon,type Mark} from './ink';
 import type {Hud} from '../ui/hud';
 import {payout} from './economy';
 import type {DistrictUI} from './district';
-import {skyline} from './skyline';
+import {shoot} from './holidayCover';
 import './lobby.css';
 import './street.css';
+import './holidayCover.css';
 
 const cash=(n:number)=>'$'+n.toLocaleString('fr-FR');
 function button(text:string,fn:()=>void,cls=''){
@@ -34,8 +35,11 @@ export class Lobby{
   constructor(private hud:Hud,private district:DistrictUI,private build:string,
       private edit:()=>void,private gps:()=>void){
     const {root,menuBtn,actionBtn}=hud;
-    this.intro.innerHTML=skyline()+
-      '<div class="irl-brand"><span>MONDE LIBRE</span><h1>IRL</h1></div>';
+    this.intro.innerHTML=`
+      <div class="winter-logo"><h1>IRL</h1><span>MONDE LIBRE</span></div>
+      <img class="winter-cast" alt="" />
+      <div class="winter-wish"><span>Joyeuses</span><span>Fêtes</span></div>`;
+    const cast=this.intro.querySelector<HTMLImageElement>('.winter-cast')!;
     this.choices.append(div('irl-loading','Chargement de la ville…'));
     this.intro.append(this.choices);
     const date=div('irl-date'),day=div('irl-day'),time=div('irl-time');
@@ -50,6 +54,7 @@ export class Lobby{
     };
     update();window.setInterval(update,1000);
     root.append(date,this.intro);
+    void shoot(cast).catch(err=>console.warn("[IRL] Portrait de fête indisponible",err));
     const turn=div('overlay irl-turn');
     turn.append(icon('full'),div('irl-heading-title','Mode portrait'),div('','Tourne ton téléphone ou réduis la largeur de la fenêtre.'));
     const orientation=matchMedia('(orientation: landscape)');
