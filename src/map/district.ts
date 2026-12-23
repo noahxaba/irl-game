@@ -101,8 +101,7 @@ export class DistrictUI{
     this.radar=new Radar(map,hud,i=>{
       const site=this.area.sites[i];
       if(!site||hud.querySelector('.overlay,.creator'))return;
-      if(distanceMeters(this.pos,site)<=range)this.show(i);
-      else this.target=i;
+      this.select(i);
     });
     this.guide.append(this.arrow,this.direction);
     this.layer.hidden=true;
@@ -120,8 +119,17 @@ export class DistrictUI{
     localStorage.setItem(key,raw);
     this.raw=raw;this.data=next;
   }
+  onDistrict?:(area:District)=>void;
+  navigate?:(site?:LngLat)=>void;
+  private waitingSince=0;
+  private select(i:number){
+    const site=this.area.sites[i];
+    if(site&&distanceMeters(this.pos,site)<=range){this.show(i);return;}
+    this.target=i;
+    this.navigate?.(site);
+  }
   private start(){
-    const old=this.data.areas.filter(a=>distanceMeters(a.home,this.pos)<1200)
+    const old=this.data.areas.filter(a=>distanceMeters(a.home,this.pos)<230)
       .sort((a,b)=>distanceMeters(a.home,this.pos)-distanceMeters(b.home,this.pos))[0];
     const area=old?addStores(old,this.pos,this.roads):plan(this.pos,this.map,this.roads);
     if(area!==old){
@@ -129,13 +137,15 @@ export class DistrictUI{
       catch{this.warning='Impossible de sauvegarder. Achats suspendus.';}
     }
     this.area=area;
+    this.waitingSince=0;
+    this.onDistrict?.(area);
     this.pins.forEach(pin=>pin.remove());
     this.pins=area.sites.map((s,i)=>{
-      const pin=button('',()=>{if(distanceMeters(this.pos,s)<=range)this.show(i);else this.target=i;},'dq-pin');
+      const pin=button('',()=>this.select(i),'dq-pin');
       pin.setAttribute('aria-label',s.label);
       pin.style.setProperty('--tone',shops[s.shop].color);
       pin.append(stamp(shopMarks[s.shop]));
-      if(s.shop>=4){
+      if(shops[s.shop].name===s.label){
         pin.dataset.kind=String(s.shop);
         pin.append(el('span','store-sign',s.label));
         pin.setAttribute('aria-label',s.label+' · '+shops[s.shop].kind);
@@ -145,7 +155,7 @@ export class DistrictUI{
     this.target=this.data.job?area.sites.findIndex(t=>distanceMeters(t,this.data.job!)<1):-1;
   }
   tick(p:LngLat,paused:boolean,driving=false){
-    const jump=distanceMeters(p,this.pos)>1200||(!this.data.job&&this.area.sites.length>0&&distanceMeters(p,this.area.home)>=1200);
+    const jump=distanceMeters(p,this.pos)>1200||(!this.data.job&&this.area.sites.length>0&&distanceMeters(p,this.area.home)>=250);
     this.pos=p;
     this.progress(p,paused||driving);
     if(jump){this.area={home:p,sites:[]};this.target=-1;this.pins.forEach(pin=>pin.remove());}
@@ -153,12 +163,15 @@ export class DistrictUI{
     this.layer.hidden=false;
     if(this.panel.isConnected)return;
     const now=performance.now();
-    if(now-this.last<40)return;
+    if(now-this.last<60)return;
     this.last=now;
-    if(!this.area.sites.length&&this.roads.ready&&!this.hud.querySelector('.overlay,.creator'))this.start();
+    if(!this.area.sites.length&&!this.hud.querySelector('.overlay,.creator')){
+      this.waitingSince ||= now;
+      if(this.roads.ready||now-this.waitingSince>2200||this.data.areas.some(a=>distanceMeters(a.home,p)<230))this.start();
+    }
     const amount=money(this.data.cash);
     if(this.amount.textContent!==amount)this.amount.textContent=amount;
-    this.radar.update(p,this.area.sites,this.target);
+    if(this.area.sites.length)this.radar.update(p,this.area.sites,this.target);
     this.near=-1;
     const used:{x:number;y:number;sign:boolean}[]=[];
     const sites=this.area.sites;
@@ -169,7 +182,7 @@ export class DistrictUI{
       if(d<=range&&this.near<0)this.near=i;
       const {x,y}=this.map.project([site.lng,site.lat]);
       const h=y-36;
-      pin.hidden=d<4||d>300||Math.min(x,innerWidth-x)<(site.shop>=4?37:23)||h<Math.max(220,innerHeight*.29)+(site.shop>=4?22:0)||h>innerHeight-100||
+      pin.hidden=d<2||d>230||Math.min(x,innerWidth-x)<40||h<Math.max(150,innerHeight*.20)||h>innerHeight-100||
         (x>innerWidth-85&&h<innerHeight*.48)||used.some(q=>Math.hypot(x-q.x,h-q.y)<(q.sign||site.shop>=4?67:46));
       if(!pin.hidden){
         used.push({x,y:h,sign:site.shop>=4});
@@ -178,7 +191,10 @@ export class DistrictUI{
       }
     }
     this.prompt.hidden=this.near<0;
-    if(this.near>=0)this.prompt.textContent='Entrer · '+sites[this.near].label;
+    if(this.near>=0){
+      const label='Entrer · '+sites[this.near].label;
+      if(this.prompt.textContent!==label)this.prompt.textContent=label;
+    }
     const dest=sites[this.target];
     this.guide.hidden=!dest||this.near===this.target;
     if(dest){
@@ -252,7 +268,7 @@ export class DistrictUI{
       if(list.length>1)nav.append(prev,info,next);else nav.append(info);
       card.append(stage,nav,slot);paint();
     };
-    const guide=(i:number)=>{this.target=i;close();};
+    const guide=(i:number)=>{close();this.select(i);};
     if(page==='Quartier'){
       if(s.job){
         const index=this.area.sites.findIndex(t=>distanceMeters(t,s.job!)<1);
@@ -266,7 +282,7 @@ export class DistrictUI{
         const b=row(t.label+' · '+shops[t.shop].kind,d<=range?'Entrer':Math.ceil(d)+' m  ›',()=>d<=range?this.show(i):guide(i));
         const icon=stamp(shopMarks[t.shop]);b.prepend(icon);
       });
-      note('Choisis une adresse pour afficher sa direction. Accès à moins de 10 m.');
+      note('À pied, touche une adresse pour y aller. Accès à moins de 10 m.');
     }else if(page==='Sac'){
       note(s.jobs+' livraison(s) effectuée(s) · Prime actuelle +'+money(payout(s)-150));
       if(s.job)note('Colis à remettre à '+s.job.label);

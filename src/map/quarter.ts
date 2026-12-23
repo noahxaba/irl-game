@@ -18,8 +18,8 @@ function place(home:LngLat,roads:RoadNetwork,sites:Site[],ids:number[]){
       if(distanceMeters(roads.constrain(prev,p),p)>.1)break;
       prev=p;
       if(r===8 || (r>=18 && r%6===0)){
-        const road=roads.nearestStreet(p);
-        candidates.push({p,r,angle,cost:road?Math.min(18,distanceMeters(p,road)):0});
+        const road=roads.nearestStreet(p,24);
+        candidates.push({p,r,angle,cost:road?Math.min(18,distanceMeters(p,road)):18});
       }
     }
   }
@@ -79,7 +79,7 @@ export function plan(home:LngLat,map:CityMap,roads:RoadNetwork):District{
     const [lng,lat]=f.geometry.coordinates;
     const label=String(f.properties.name).slice(0,32);
     if(distanceMeters(home,{lng,lat})>260)continue;
-    const street=roads.nearestStreet({lng,lat});
+    const street=roads.nearestStreet({lng,lat},32);
     if(street && distanceMeters(street,{lng,lat})<24)extras.push({...street,shop,label});
   }
   extras.sort((a,b)=>distanceMeters(home,a)-distanceMeters(home,b));

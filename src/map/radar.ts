@@ -4,7 +4,7 @@ import {distanceMeters,type LngLat} from '../core/geo';
 import type {Site} from './economy';
 import {shopMarks,stamp} from './ink';
 
-const span=800, density=2;
+const span=800, density=1.5;
 const widths:Record<string,number>={primary:13,trunk:16,motorway:17,secondary:11,tertiary:9,minor:7,service:4,path:2,track:2};
 const clamp=(v:number,a:number,b:number)=>Math.min(b,Math.max(a,v));
 
@@ -102,7 +102,7 @@ export class Radar{
     this.last='';this.built=performance.now();this.dirty=false;
   }
   update(p:LngLat,sites:Site[],target:number){
-    this.panel.hidden=false;
+    if(this.panel.hidden)this.panel.hidden=false;
     const w=this.panel.clientWidth,h=this.panel.clientHeight;
     if(!w||!h)return;
     const elapsed=performance.now()-this.built;
@@ -110,7 +110,7 @@ export class Radar{
     if(!this.overview&&(!this.origin||distanceMeters(this.origin,p)>100||(this.dirty&&elapsed>3500)))this.bake(p);
     const z=Math.min(w/295,h/168),dx=(p.lng-this.origin!.lng)*this.ratio,dy=(this.origin!.lat-p.lat)*111320;
     const dpr=Math.min(devicePixelRatio,2);
-    const signature=[w,h,Math.round(dx*4),Math.round(dy*4),target,sites.length,dpr].join('/');
+    const signature=[w,h,Math.round(dx*4),Math.round(dy*4),target,sites[0]?.lat,sites.length,dpr].join('/');
     this.arrow.style.transform='translate(-50%,-50%) rotate('+this.map.getBearing()+'deg)';
     if(signature===this.last)return;
     this.last=signature;

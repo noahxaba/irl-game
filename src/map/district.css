@@ -42,3 +42,8 @@
 #hud .store-stage canvas{display:block;width:100%;height:auto;touch-action:none;cursor:grab;filter:drop-shadow(0 10px 6px #0008)}
 #hud .store-nav{display:flex;align-items:center;justify-content:space-between;margin-top:8px;font-size:17px}
 #hud .store-nav .store-step{width:44px;height:44px;background:#313432;font-size:28px;border-radius:9px}
+
+#hud .dq-layer .dq-enter{left:50%;right:auto;transform:translateX(-50%);white-space:nowrap;max-width:85vw;min-height:48px;z-index:6;bottom:calc(104px + env(safe-area-inset-bottom));touch-action:manipulation}
+#hud .dq-layer .dq-enter[hidden],#hud .dq-layer .dq-guide[hidden]{display:none}
+#hud .dq-layer .dq-pin .store-sign{white-space:nowrap}
+#hud .dq-overlay{pointer-events:auto;z-index:25}

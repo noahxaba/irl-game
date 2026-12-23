@@ -1,3 +1,5 @@
+import {Storefronts} from './storefronts';
+import type {District} from './economy';
 import { ParkedCars } from './parkedCars';
 import { bays, carPosts, selectCars, type Car } from './parking';
 import { celebrationTree, streetLights } from './festive';
@@ -328,6 +330,12 @@ export class CityDecorLayer implements CustomLayerInterface {
   private map!: MlMap;
   private renderer!: THREE.WebGLRenderer;
   private readonly scene = new THREE.Scene();
+  private readonly stores=new Storefronts();
+  private district?:District;
+  setDistrict(area:District){
+    this.district=area;
+    if(this.origin)this.stores.place(area,this.originX,this.originY,this.unitScale);
+  }
   private readonly season = new Season(this.scene);
   private readonly parking = new ParkedCars();
   private readonly firs = new Kind(celebrationTree(this.season.pool),48);
@@ -386,7 +394,7 @@ export class CityDecorLayer implements CustomLayerInterface {
     this.anchor = start;
     this.buildingMesh.frustumCulled = false;
     for (const k of [this.trees, this.pines, this.poplars, this.bushes, this.lamps, this.seats, this.stripes, this.roofProps]) this.scene.add(k.group);
-    this.scene.add(this.ground.mesh, this.buildingMesh,this.firs.group,this.garlands.group,this.parking.group);
+    this.scene.add(this.stores,this.ground.mesh, this.buildingMesh,this.firs.group,this.garlands.group,this.parking.group);
     this.buildingMesh.castShadow = this.buildingMesh.receiveShadow = true;
     for (const k of [this.trees, this.pines, this.poplars, this.bushes, this.lamps, this.seats, this.roofProps, this.firs, this.parking]) {
       k.group.traverse((o) => { if ((o as THREE.Mesh).isMesh) o.castShadow = true; });
@@ -847,6 +855,7 @@ export class CityDecorLayer implements CustomLayerInterface {
     this.originX=om.x;
     this.originY=om.y;
     this.unitScale=unit;
+    if(this.district)this.stores.place(this.district,om.x,om.y,unit);
     this.worldMatrix.makeTranslation(om.x,om.y,om.z)
       .scale(new THREE.Vector3(unit,-unit,unit))
       .multiply(new THREE.Matrix4().makeRotationX(Math.PI/2));
@@ -875,8 +884,8 @@ export class CityDecorLayer implements CustomLayerInterface {
       if (!this.job) this.job = this.rebuild();
       else this.dirty = true; // une construction est déjà en route : on refera la suivante après
     }
-    // Premier quartier : tout de suite, en entier. Ensuite : quelques ms par image.
-    this.step(this.origin ? 5 : 1000);
+    // Répartir la construction du quartier sur plusieurs images.
+    this.step(this.origin ? 2.5 : 10);
     if (!this.origin) return;
     this.camera.projectionMatrix.fromArray(options.defaultProjectionData.mainMatrix as unknown as number[])
       .multiply(this.worldMatrix);

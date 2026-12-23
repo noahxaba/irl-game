@@ -59,6 +59,8 @@ export class TouchControls {
 
   private keys = new Set<string>();
   private first: { id: number; x: number; y: number; sx: number; sy: number; t: number; hold: boolean } | null = null;
+  private pinchStart=0;
+  private pinching=false;
   private second: { id: number; x: number; y: number } | null = null;
   private lookId: number | null = null;
   private lookX = 0;
@@ -100,6 +102,8 @@ export class TouchControls {
       } else if (!this.second) {
         // Deuxième doigt : on passe aux gestes de caméra et on lâche la marche.
         this.second = { id: e.pointerId, x: e.clientX, y: e.clientY };
+        this.pinchStart=Math.hypot(this.first.x-e.clientX,this.first.y-e.clientY);
+        this.pinching=false;
         this.first.hold = true;
         this.stopHold();
       } else return;
@@ -119,7 +123,9 @@ export class TouchControls {
         const angle0 = Math.atan2(b.y - a.y, b.x - a.x);
         const p = e.pointerId === a.id ? a : b;
         p.x = e.clientX; p.y = e.clientY;
-        this.zoom += Math.log2(Math.max(24, Math.hypot(a.x - b.x, a.y - b.y)) / before);
+        const span=Math.hypot(a.x-b.x,a.y-b.y);
+        if(this.pinching)this.zoom+=Math.log2(Math.max(24,span)/before)*.82;
+        else if(Math.abs(span-this.pinchStart)>Math.max(14,this.pinchStart*.075))this.pinching=true;
         const turn = Math.atan2(b.y - a.y, b.x - a.x) - angle0;
         this.yaw -= ((((turn * 180) / Math.PI) + 540) % 360) - 180;
         return;
@@ -215,6 +221,10 @@ export class TouchControls {
   private goTo(x: number, y: number): void {
     const target = this.world.pick(x, y);
     if (!target) return;
+    this.walkTo(target);
+  }
+
+  walkTo(target:LngLat):void{
     this.setRunning(false);
     const here = this.world.player();
     this.path = this.world.route?.(here, target) ?? [target];

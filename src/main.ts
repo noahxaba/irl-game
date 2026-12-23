@@ -158,6 +158,12 @@ const driving=new Driving(player,roads,hud.root,item=>{
   controls.reset();player.stop();avatar.setVehicle(item);
   if(item)hud.toast(item.name+' · Maintiens Frein pour reculer');
 });
+district.onDistrict=area=>decor.setDistrict(area);
+district.navigate=site=>{
+  if(player.driving)return;
+  controls.reset();
+  if(site)controls.walkTo(site);
+};
 district.drive=item=>driving.enter(item);
 // Niveau du joueur sous son nom, d'après ce qu'il a fait en jeu.
 const showLevel = () => {

@@ -34,7 +34,7 @@ export class AvatarLayer implements CustomLayerInterface {
   private turnRate = 0;
   private lean = 0;
   /** Le personnage est agrandi pour rester lisible vu du ciel. */
-  private readonly displayScale = 1.85;
+  private readonly displayScale = 1;
 
   constructor(start: LngLat) {
     this.position = start;
@@ -130,7 +130,6 @@ export class AvatarLayer implements CustomLayerInterface {
     const merc = maplibregl.MercatorCoordinate.fromLngLat([this.position.lng, this.position.lat], 0);
     const s = merc.meterInMercatorCoordinateUnits() * (this.car?1:this.displayScale);
 
-    // Le perso est agrandi : on anime à sa vitesse "à son échelle" pour que les pieds ne glissent pas.
     if(this.marker){
       const alpha=THREE.MathUtils.smoothstep(19.65-this.map.getZoom(),0,1.35);
       this.marker.visible=alpha>0;
@@ -144,7 +143,7 @@ export class AvatarLayer implements CustomLayerInterface {
     }
     this.frameDt = this.dt;
     if(this.car)this.car.rotation.y=Math.PI-this.heading*Math.PI/180;
-    else this.rig.update(this.dt, this.speed / this.displayScale);
+    else this.rig.update(this.dt, Math.min(7,this.speed*.56));
     this.dt = 0;
     // Cap : 0° = nord. En Three.js (et en glTF), le personnage regarde vers +z.
     this.rig.object.rotation.order = 'YXZ';

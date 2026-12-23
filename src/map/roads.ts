@@ -312,11 +312,11 @@ export class RoadNetwork implements Navigator {
   }
 
   /** Point de rue le plus proche (après une téléportation), ou null si rien autour. */
-  nearestStreet(p: LngLat): LngLat | null {
+  nearestStreet(p: LngLat,reach=200): LngLat | null {
     if (!this.ready) return null;
     const [x, z] = this.toLocal(p);
     let best: { px: number; pz: number; out: number } | null = null;
-    for (const c of this.around(x, z, 200)) if (!best || c.out < best.out) best = c;
+    for (const c of this.around(x, z, reach)) if (!best || c.out < best.out) best = c;
     if (!best) return null;
     if (best.out <= 0) return p;
     return this.toLngLat(best.px, best.pz);
