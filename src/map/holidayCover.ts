@@ -11,6 +11,15 @@ function cap(red:boolean) {
   const ring=new THREE.Mesh(new THREE.TorusGeometry(.108,.029,12,48),wool);
   ring.rotation.x=Math.PI/2;
   group.add(ring);
+  // Rounded lining over the taller curls on Ilyes.
+  if(red){
+    const lining=new THREE.Mesh(new THREE.SphereGeometry(1,40,24,0,Math.PI*2,0,Math.PI/2),velvet);
+    lining.scale.set(.133,.151,.148);
+    lining.position.set(-.003,0,.012);
+    group.add(lining);
+    ring.scale.set(1.11,1.18,1);
+    ring.position.z=.012;
+  }
   const crown=new THREE.CylinderGeometry(.047,.112,.128,36,8);
   const pos=crown.getAttribute('position');
   for(let i=0;i<pos.count;i++){
@@ -54,8 +63,9 @@ export async function shoot(image:HTMLImageElement){
       if(left && right){
         left.getWorldPosition(eyes).lerp(right.getWorldPosition(new THREE.Vector3()),.5);
         const hat=cap(front);
-        hat.position.copy(eyes).add(new THREE.Vector3(0,.064,-.078).applyQuaternion(root.quaternion));
+        hat.position.copy(eyes).add(new THREE.Vector3(0,front ? .076 : .064,front ? -.066 : -.078).applyQuaternion(root.quaternion));
         hat.rotation.y=root.rotation.y;
+        if(front)hat.rotation.z=-.075;
         hats.push(hat);
       }
       const group=new THREE.Group();
