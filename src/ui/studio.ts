@@ -4,12 +4,15 @@ import { createCharacter, type AppearanceRig } from '../characters/factory';
 import { sunsetEnvironment } from '../core/envLight';
 
 /** Cadrages du studio : corps entier, buste, visage. */
-export type Framing = 'corps' | 'buste' | 'visage';
+export type Framing = 'corps' | 'buste' | 'visage' | 'tenue' | 'tete';
 
 const FRAMES: Record<Framing, { y: number; dist: number; look: number }> = {
   corps: { y: 1.0, dist: 4.4, look: 0.9 },
   buste: { y: 1.46, dist: 2.2, look: 1.4 },
   visage: { y: 1.66, dist: 0.95, look: 1.63 },
+  // Boutique et casier : silhouette entière avec le chapeau, ou la tête et son couvre-chef.
+  tenue: { y: 1.15, dist: 4.35, look: 1.0 },
+  tete: { y: 1.78, dist: 1.75, look: 1.7 },
 };
 
 /**
@@ -108,15 +111,24 @@ export class Studio {
   private last = performance.now();
   private alive = true;
 
-  constructor(appearance: Appearance) {
+  /** Appelé quand le personnage est affiché pour la première fois. */
+  onReady: (() => void) | null = null;
+
+  /** `backdrop` = false : fond transparent, l'écran qui l'accueille dessine le sien. */
+  constructor(appearance: Appearance, backdrop = true, framing: Framing = 'buste') {
     this.element.className = 'studio-stage';
-    const bg = document.createElement('canvas');
-    bg.className = 'studio-bg';
-    paintShop(bg);
+    this.frame = framing;
+    this.cam = { ...FRAMES[framing] };
+    if (backdrop) {
+      const bg = document.createElement('canvas');
+      bg.className = 'studio-bg';
+      paintShop(bg);
+      this.element.append(bg);
+    }
     this.renderer.setPixelRatio(Math.min(2, devicePixelRatio));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.domElement.className = 'studio-canvas';
-    this.element.append(bg, this.renderer.domElement);
+    this.element.append(this.renderer.domElement);
 
     this.scene.add(new THREE.HemisphereLight(0xfff6df, 0x6f7f96, 1.7));
     const key = new THREE.DirectionalLight(0xffe6bc, 2.3);
@@ -149,7 +161,9 @@ export class Studio {
     this.raf = requestAnimationFrame(this.tick);
   }
 
+  private wanted!: Appearance;
   private load(a: Appearance): void {
+    this.wanted = a;
     this.realistic = !!a.person;
     const id = ++this.loading;
     void createCharacter(a, false).then((rig) => {
@@ -161,11 +175,16 @@ export class Studio {
       rig.object.rotation.y = this.yaw;
       this.rig = rig;
       this.scene.add(rig.object);
+      // Un article essayé pendant le chargement n'est pas perdu.
+      if (this.wanted !== a) rig.applyAppearance(this.wanted);
+      this.onReady?.();
+      this.onReady = null;
     });
   }
 
   setAppearance(a: Appearance): void {
     this.height = a.height / 1.75;
+    this.wanted = a;
     if (!!a.person !== this.realistic) this.load(a);
     else this.rig?.applyAppearance(a);
   }
@@ -175,9 +194,9 @@ export class Studio {
     this.frame = f;
   }
 
-  /** Remet le personnage de face. */
-  resetTurn(): void {
-    this.yaw = 0;
+  /** Remet le personnage de face (ou au cap demandé, pour montrer le dos). */
+  resetTurn(yaw = 0): void {
+    this.yaw = yaw;
   }
 
   private tick = (now: number): void => {

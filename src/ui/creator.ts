@@ -185,7 +185,13 @@ export function openCreator(
         row('Nez (droit ↔ retroussé)', slider('noseTip', 0, 1, 0.01)),
         row('Sourire', slider('smile', 0, 1, 0.01)),
       ],
-      Tenue: () => [
+      Tenue: () => a.gear?.tenue ? [
+        row('Tenue de la boutique portée', (() => {
+          const off = el('button', 'btn small', 'La retirer pour régler mes vêtements');
+          off.addEventListener('click', () => { set('gear', { ...a.gear, tenue: undefined }); show('Tenue'); });
+          return off;
+        })()),
+      ] : [
         row('Haut', chips(OUTFITS, () => (a.outfit === 'chemise' ? 'tshirt' : a.outfit), (v) => {
           set('outfit', v);
           show('Tenue');

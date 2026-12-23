@@ -3,6 +3,7 @@ import type {Hud} from '../ui/hud';
 import {payout} from './economy';
 import type {DistrictUI} from './district';
 import {skyline} from './skyline';
+import {noelOpen} from '../shop/calendar';
 import './lobby.css';
 import './street.css';
 
@@ -32,7 +33,7 @@ export class Lobby{
   private intro=div('overlay irl-intro');
   private choices=div('irl-choices');
   constructor(private hud:Hud,private district:DistrictUI,private build:string,
-      private edit:()=>void,private gps:()=>void){
+      private edit:()=>void,private gps:()=>void,private shop:()=>void){
     const {root,menuBtn,actionBtn}=hud;
     this.intro.innerHTML=skyline()+
       '<div class="irl-brand"><span>MONDE LIBRE</span><h1>IRL</h1></div>';
@@ -108,7 +109,7 @@ export class Lobby{
         const el=button('',fn,'irl-tile '+key);
         el.append(icon(key),div('irl-label',label),div('irl-caption',caption));grid.append(el);
       };
-      tile('skin','Boutique','Skins et casier',run(()=>d.open('Skins')));
+      tile('skin','Boutique',noelOpen()?'Noël en ville · styles de fête':'Tenues et casier',run(this.shop));
       tile('cup','Défis et missions',s.job?'Colis en cours':'Monde libre',()=>this.menu(true));
       tile('map','Quartier','Commerces et banque',run(()=>d.open('Quartier')));
       tile('bag','Sac','Objets et historique',run(()=>d.open('Sac')));

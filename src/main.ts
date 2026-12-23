@@ -26,6 +26,9 @@ import { HERO_MODEL } from './characters/roster';
 import { createCharacter } from './characters/factory';
 import { renderPortrait } from './ui/portraitRender';
 import { experience } from './map/economy';
+import { Shop } from './shop/shop';
+import { noelOpen } from './shop/calendar';
+import { stamp } from './map/ink';
 import { FollowCamera } from './map/camera';
 import { sunsetCityStyle } from './map/style';
 import { Hud } from './ui/hud';
@@ -125,12 +128,31 @@ function schedulePortrait(a: Appearance): void {
   }, 400);
 }
 applyAppearance(appearance);
-const district = new DistrictUI(map, roads, hud.root, () => appearance, look => {
-  const next = { ...appearance, ...look };
-  saveAppearance(next);
-  appearance = next;
-  applyAppearance(next);
+const district = new DistrictUI(map, roads, hud.root);
+const shop = new Shop({
+  root: hud.root,
+  district,
+  appearance: () => appearance,
+  wear: (change) => {
+    appearance = { ...appearance, ...change };
+    saveAppearance(appearance);
+    applyAppearance(appearance);
+  },
+  // La boutique couvre tout l'écran : la carte se met en veille derrière.
+  opened: () => { shopOpen = true; avatar.sleep(true); },
+  closed: () => { shopOpen = false; avatar.sleep(false); last = performance.now(); },
 });
+let shopOpen = false;
+district.onShop = () => shop.open();
+// Raccourci vers la boutique sur la carte (paquet cadeau pendant les fêtes).
+const shopBtn = document.createElement('button');
+shopBtn.className = 'irl-shop' + (noelOpen() ? ' noel' : '');
+shopBtn.setAttribute('aria-label', 'Boutique');
+shopBtn.innerHTML = noelOpen()
+  ? '<svg viewBox="0 0 32 32" fill="currentColor" aria-hidden="true"><path d="M3 9h11v6H3Zm15 0h11v6H18ZM5 17h9v12H5Zm13 0h9v12h-9Z"/><path d="M16 8Q7 8 7 4.500 9 1 13 4l3 4 3-4q4-3 6 .500Q25 8 16 8Z" fill="none" stroke="currentColor" stroke-width="2.600" stroke-linejoin="round"/></svg><span class="new">Noël</span>'
+  : stamp('skin').innerHTML;
+shopBtn.addEventListener('click', () => { if (!paused) shop.open(); });
+hud.root.append(shopBtn);
 // Niveau du joueur sous son nom, d'après ce qu'il a fait en jeu.
 const showLevel = () => {
   const xp = experience(district.state);
@@ -156,7 +178,8 @@ hud.profileBtn.addEventListener('click', () => {
 });
 const lobby = new Lobby(hud, district, BUILD_ID,
   () => { void editCharacter(false); },
-  () => { void teleportToGps(); });
+  () => { void teleportToGps(); },
+  () => shop.open());
 document.addEventListener('fullscreenchange', () => map.resize());
 // Sur l'écran d'accueil iPhone, la fenêtre grandit juste après le lancement :
 // la carte se redimensionne à chaque changement pour couvrir tout l'écran.
@@ -225,6 +248,12 @@ let last = performance.now();
 function tick(now: number): void {
   const dt = Math.min(0.1, (now - last) / 1000);
   last = now;
+  if (shopOpen) {
+    controls.reset();
+    player.stop();
+    requestAnimationFrame(tick);
+    return;
+  }
   if (!paused && !hud.root.querySelector('.overlay')) {
     controls.tick();
     camera.orient(dt, player);

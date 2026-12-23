@@ -7,6 +7,8 @@ import { MANNEQUIN_BONES, SkeletonDriver } from './skeletonDriver';
 import { loadMoves, moveSetFor, MocapAnimator } from './mocap';
 import { FootLock } from './footLock';
 import { groundRing } from './stylized';
+import { gearKey, wearOf } from '../shop/catalog';
+import { dress, type Dressed } from './costume/build';
 import { PEOPLE, personById, type Person } from './people';
 
 /**
@@ -106,6 +108,8 @@ export class RealisticCharacter implements CharacterRig {
   private personId = '';
   private lids: { top: THREE.Bone; bottom: THREE.Bone; topRest: THREE.Vector3; botRest: THREE.Vector3 }[] = [];
   private eyes: { bone: THREE.Bone; rest: THREE.Quaternion }[] = [];
+  private dressed: Dressed | null = null;
+  private worn = '||';
   private blinkIn = 2;
   private blinkT = -1;
   private gazeIn = 1;
@@ -132,6 +136,9 @@ export class RealisticCharacter implements CharacterRig {
     this.mocap?.dispose();
     this.personId = person.id;
     const model = SkeletonUtils.clone(base);
+    this.dressed?.remove();
+    this.dressed = null;
+    this.worn = '||';
     this.model = model;
     this.object.add(model);
     if (this.withRing) this.object.add(groundRing());
@@ -159,6 +166,50 @@ export class RealisticCharacter implements CharacterRig {
     }
     const h = THREE.MathUtils.clamp(a.height, 1.5, 2.0) / REF_HEIGHT;
     this.model?.scale.setScalar(h);
+    const key = gearKey(a.gear);
+    if (this.model && key !== this.worn) {
+      this.worn = key;
+      this.dressed?.remove();
+      const wear = wearOf(a.gear);
+      try {
+        this.dressed = wear ? dress(this.host(), wear, this.withRing, this.skinTone()) : null;
+      } catch (err) {
+        console.warn('[IRL] Tenue non construite, tenue d’origine gardée.', err);
+        this.dressed = null;
+      }
+    }
+  }
+
+  /** Couleur de la joue, lue dans la photo du visage (oreilles de lutin). */
+  private skinTone(): string | undefined {
+    const head = this.host().head[0], cheek = this.model!.getObjectByName('face_LCheek') as THREE.Bone | undefined;
+    const map = (head?.material as THREE.MeshStandardMaterial | undefined)?.map;
+    if (!map?.image || !cheek) return undefined;
+    const c = new THREE.Vector3().setFromMatrixPosition(head.skeleton.boneInverses[head.skeleton.bones.indexOf(cheek)].clone().invert());
+    const { position, uv } = head.geometry.attributes, p = new THREE.Vector3();
+    let best = 0, d = 9;
+    for (let i = 0; i < position.count; i++) {
+      const k = p.fromBufferAttribute(position, i).distanceTo(c);
+      if (k < d) { d = k; best = i; }
+    }
+    const cv = document.createElement('canvas');
+    cv.width = cv.height = 1;
+    const g = cv.getContext('2d')!, img = map.image as ImageBitmap;
+    const x = (uv.getX(best) % 1) * img.width, y = (uv.getY(best) % 1) * img.height;
+    g.drawImage(img, x - 6, y - 6, 12, 12, 0, 0, 1, 1);
+    const [r, v, b] = g.getImageData(0, 0, 1, 1).data;
+    return `rgb(${r},${v},${b})`;
+  }
+
+  /** Pièces du modèle que les tenues de la boutique recouvrent. */
+  private host() {
+    const all: THREE.SkinnedMesh[] = [];
+    // Les pièces d'une tenue déjà portée n'ont pas de nom de matière : elles ne comptent pas.
+    this.model!.traverse((o) => { const m = o as THREE.SkinnedMesh; if (m.isSkinnedMesh && (m.material as THREE.Material).name) all.push(m); });
+    const of = (name: string) => all.filter((m) => (m.material as THREE.Material).name === name);
+    const body = of('body');
+    // Une personne entièrement voilée est faite d'une seule pièce : elle sert de corps et de tête.
+    return { body: body.length ? body : all, head: of('head'), hair: of('opacity'), extras: [], hairExtras: [] };
   }
 
   private face(dt: number): void {
@@ -212,6 +263,7 @@ export class RealisticCharacter implements CharacterRig {
   }
 
   dispose(): void {
+    this.dressed?.remove();
     this.mocap?.dispose();
   }
 }
