@@ -139,6 +139,12 @@ export function openCreator(
       return [row(label, filter), wrap];
     };
     /** Couleurs facultatives : la première pastille garde la couleur d'origine du modèle. */
+    /** Une tenue de la boutique recouvre les vêtements : on propose de la retirer pour les régler. */
+    const shopOutfit = () => row('Tenue de la boutique portée', (() => {
+      const off = el('button', 'btn small', 'La retirer pour régler mes vêtements');
+      off.addEventListener('click', () => { set('gear', { ...a.gear, tenue: undefined }); show('Tenue'); });
+      return off;
+    })());
     const tints = (colors: string[], key: 'realHairTint' | 'realEyes' | 'realTop' | 'realBottom') => {
       const wrap = el('div', 'swatches');
       const pick = (b: HTMLElement, c: string | undefined) => {
@@ -212,8 +218,10 @@ export function openCreator(
           lastPerson = id;
           set('person', id);
         }),
-        row('Couleur du haut', tints(CLOTH_COLORS, 'realTop')),
-        row('Couleur du bas', tints(CLOTH_COLORS, 'realBottom')),
+        ...(a.gear?.tenue ? [shopOutfit()] : [
+          row('Couleur du haut', tints(CLOTH_COLORS, 'realTop')),
+          row('Couleur du bas', tints(CLOTH_COLORS, 'realBottom')),
+        ]),
         row('Taille', slider('height', 1.55, 1.98, 0.01)),
       ],
     };
@@ -257,7 +265,9 @@ export function openCreator(
         row('Nez (droit ↔ retroussé)', slider('noseTip', 0, 1, 0.01)),
         row('Sourire', slider('smile', 0, 1, 0.01)),
       ],
-      Tenue: () => [
+      Tenue: () => a.gear?.tenue ? [
+        shopOutfit(),
+      ] : [
         row('Haut', chips(OUTFITS, () => (a.outfit === 'chemise' ? 'tshirt' : a.outfit), (v) => {
           set('outfit', v);
           show('Tenue');

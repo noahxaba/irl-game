@@ -5,7 +5,7 @@ import {bearingDeg,distanceMeters,type LngLat} from '../core/geo';
 import type {RoadNetwork} from './roads';
 import {preview} from './showroom';
 import {plan,addStores} from './quarter';
-import {shops,catalog,items,skins,range,key,restore,fresh,transact,payout,type Action,type Save,type District,type Look} from './economy';
+import {shops,catalog,items,range,key,restore,fresh,transact,payout,type Action,type Save,type District,type Look} from './economy';
 import './district.css';
 
 const money=(n:number)=>'$'+n.toLocaleString('fr-FR');
@@ -15,7 +15,7 @@ function el<T extends keyof HTMLElementTagNameMap>(tag:T,cls='',text=''){
 function button(label:string,click:()=>void,cls='dq-row'){
   const b=el('button',cls,label);b.onclick=click;return b;
 }
-type Page='Quartier'|'Skins'|'Casier'|'Sac';
+type Page='Quartier'|'Sac';
 export class DistrictUI{
   private data:Save=fresh();
   private raw:string|null=null;
@@ -29,6 +29,21 @@ export class DistrictUI{
   private previous:LngLat|null=null;
   get state():Readonly<Save>{return this.data;}
   open(page:Page){this.show(page);}
+  /** Ouvre la boutique (onglet du panneau du quartier). */
+  onShop:(()=>void)|null=null;
+  /** Achat dans la boutique : enregistré tout de suite, ou une erreur en clair. */
+  buy(id:string):string{
+    const next=structuredClone(this.data);
+    const text=transact(next,{type:'skin',id},this.area,-1,this.pos);
+    this.commit(next);
+    return text;
+  }
+  /** Reprend l'apparence d'avant les anciennes tenues de couleur (personnage dessin animé). */
+  takeOriginal():Look|null{
+    const look=this.data.original;
+    if(look)this.commit({...this.data,original:null});
+    return look;
+  }
   guideJob(){
     const job=this.data.job;
     const i=job?this.area.sites.findIndex(t=>distanceMeters(t,job)<1):1;
@@ -76,8 +91,7 @@ export class DistrictUI{
   private arrow=el('span','','↑');
   private direction=el('span');
   private pins:HTMLButtonElement[]=[];
-  constructor(private map:CityMap,private roads:RoadNetwork,private hud:HTMLElement,
-      private read:()=>Look,private wear:(look:Look)=>void){
+  constructor(private map:CityMap,private roads:RoadNetwork,private hud:HTMLElement){
     try{
       this.raw=localStorage.getItem(key);
       this.data=restore(this.raw);
@@ -189,8 +203,9 @@ export class DistrictUI{
     const exit=button('×',close,'dq-close');exit.setAttribute('aria-label','Fermer');
     head.append(el('h2','',title),exit);
     const tabs=el('div','dq-tabs');
-    for(const name of ['Quartier','Skins','Casier','Sac'] as Page[])
+    for(const name of ['Quartier','Sac'] as Page[])
       tabs.append(button(name,()=>this.show(name),page===name?'active':''));
+    tabs.append(button('Boutique',()=>{close();this.onShop?.();},''));
     card.append(head,el('div','dq-balance','Espèces '+money(s.cash)+'   ·   Banque '+money(s.bank)),tabs);
     const note=(t:string)=>card.append(el('p','',t));
     if(message||this.warning)card.append(el('div','dq-notice',this.warning||message));
@@ -204,7 +219,7 @@ export class DistrictUI{
           close();return;
         }
         if(a.type==='deliver'||a.type==='cancel')this.target=-1;
-        this.show(a.type==='skin'?'Casier':page,text,a.type==='purchase'?a.id:-1);
+        this.show(page,text,a.type==='purchase'?a.id:-1);
       }catch(e){this.show(page,(e as Error).message);}
     };
     const row=(label:string,right:string,click:()=>void,disabled=false)=>{
@@ -264,33 +279,6 @@ export class DistrictUI{
       }
       if(s.log.length)card.append(el('h3','','Dernières opérations'));
       s.log.slice(0,6).forEach(line=>note(line.replace(/(\d+) €/g,(_,n)=>'$'+n)));
-    }else if(page==='Skins'||page==='Casier'){
-      const equip=(look:Look,original=false)=>{
-        try{
-          if(!s.original){
-            const {outfit,topColor,pantsColor,shoesColor,jacketColor,jacket}=this.read();
-            this.commit({...s,original:{outfit,topColor,pantsColor,shoesColor,jacketColor,jacket}});
-          }
-          this.wear(look);this.show('Casier',original?'Tenue initiale restaurée':'Tenue équipée');
-        }catch(e){this.show(page,(e as Error).message);}
-      };
-      if(page==='Casier'&&s.original)row('Tenue initiale','Restaurer',()=>equip(s.original!,true));
-      if(page==='Casier'&&!s.owned.length)note('Achète une tenue dans Skins pour la retrouver ici.');
-      const grid=el('div','dq-grid');card.append(grid);
-      skins.forEach(({name,price,look},id)=>{
-        const owned=s.owned.includes(id);
-        if(page==='Casier'&&!owned)return;
-        const current=this.read();
-        const active=owned&&current.topColor===look.topColor&&current.pantsColor===look.pantsColor&&current.outfit===look.outfit;
-        const b=button('',()=>owned?equip(look):act({type:'skin',id}),'dq-look');
-        b.disabled=active||(!owned&&price>s.cash);
-        b.style.setProperty('--tone',look.topColor);
-        const art=el('div');
-        const shirt=look.outfit==='chemise';
-        art.innerHTML='<svg viewBox="0 0 100 104"><path fill="'+look.pantsColor+'" d="M29 47h42l-3 49H54l-4-34-4 34H32Z"/><path fill="'+look.shoesColor+'" d="M31 94h15v7H24q0-5 7-7m38 0H54v7h22q0-5-7-7"/><path fill="'+look.topColor+'" d="'+(shirt?'M39 4 20 11 8 33l13 6 8-11-3 26h48l-3-26 8 11 13-6-12-22-19-7Q50 17 39 4':'M39 4h-7q3 19-6 21v29h48V25Q65 23 68 4h-7q-11 20-22 0')+'"/><path fill="#fff" opacity=".3" d="'+(shirt?'M37 4l13 7 13-7-5 12-7-4v41h-2V12l-7 4Z':'M33 8l3 38h-5Z')+'"/></svg>';
-        b.append(art,el('strong','',name),el('small','',active?'Équipée':owned?'Équiper':'Acheter · '+money(price)));
-        grid.append(b);
-      });
     }else if(site&&typeof page==='number'){
       const here=distanceMeters(this.pos,site)<=range;
       note(shops[site.shop].kind+(page>=4&&site.shop<4?' · Adresse réelle, offres fictives':''));

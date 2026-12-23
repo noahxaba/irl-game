@@ -3,6 +3,7 @@ import {stamp as icon,type Mark} from './ink';
 import type {Hud} from '../ui/hud';
 import {payout} from './economy';
 import type {DistrictUI} from './district';
+import {noelOpen} from '../shop/calendar';
 import {shoot} from './holidayCover';
 import './lobby.css';
 import './street.css';
@@ -35,7 +36,7 @@ export class Lobby{
   private stopWeather?:()=>void;
   private choices=div('irl-choices');
   constructor(private hud:Hud,private district:DistrictUI,private build:string,
-      private edit:()=>void,private gps:()=>void){
+      private edit:()=>void,private gps:()=>void,private shop:()=>void){
     const {root,menuBtn,actionBtn}=hud;
     this.intro.innerHTML=`
       <div class="winter-city"></div>
@@ -138,7 +139,7 @@ export class Lobby{
         const el=button('',fn,'irl-tile '+key);
         el.append(icon(key),div('irl-label',label),div('irl-caption',caption));grid.append(el);
       };
-      tile('skin','Boutique','Skins et casier',run(()=>d.open('Skins')));
+      tile('skin','Boutique',noelOpen()?'Noël en ville · styles de fête':'Tenues et casier',run(this.shop));
       tile('cup','Défis et missions',s.job?'Colis en cours':'Monde libre',()=>this.menu(true));
       tile('map','Quartier','Commerces et banque',run(()=>d.open('Quartier')));
       tile('bag','Sac','Objets et historique',run(()=>d.open('Sac')));

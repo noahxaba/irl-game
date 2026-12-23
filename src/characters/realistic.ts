@@ -7,6 +7,8 @@ import { MANNEQUIN_BONES, SkeletonDriver } from './skeletonDriver';
 import { loadMoves, moveSetFor, MocapAnimator } from './mocap';
 import { FootLock } from './footLock';
 import { groundRing } from './stylized';
+import { gearKey, wearOf } from '../shop/catalog';
+import { dress, type Dressed } from './costume/build';
 import { PEOPLE, hairsFor, personById, type Person } from './people';
 import { analyse, fitHair, graft, hairFits, mixShader, mixUniforms, type MixUniforms, type PersonParts } from './realMix';
 
@@ -92,6 +94,9 @@ function mixKey(a: Appearance): string {
   return [a.person, a.realHead ?? '', a.realHair ?? ''].join('|');
 }
 
+/** Éclaircissement de la peau réglé dans l'éditeur (1 = d'origine). */
+const skinTint = (a: Appearance) => 1 + THREE.MathUtils.clamp(a.realSkin ?? 0, -1, 1) * 0.32;
+
 /** Couleur moyenne de la peau visible sur la texture d'une pièce (mains, visage). */
 const skinCache = new WeakMap<THREE.Texture, THREE.Color>();
 function skinAverage(mesh: THREE.SkinnedMesh): THREE.Color {
@@ -145,6 +150,8 @@ export class RealisticCharacter implements CharacterRig {
   private pending: Appearance | null = null;
   private lids: { top: THREE.Bone; bottom: THREE.Bone; topRest: THREE.Vector3; botRest: THREE.Vector3 }[] = [];
   private eyes: { bone: THREE.Bone; rest: THREE.Quaternion }[] = [];
+  private dressed: Dressed | null = null;
+  private worn = '||';
   private blinkIn = 2;
   private blinkT = -1;
   private gazeIn = 1;
@@ -196,6 +203,9 @@ export class RealisticCharacter implements CharacterRig {
     if (this.model) this.object.remove(this.model);
     this.object.clear();
     this.mocap?.dispose();
+    this.dressed?.remove();
+    this.dressed = null;
+    this.worn = '||';
     this.personId = bodyP.id;
     this.key = mixKey(a);
     this.parts = B && F && H ? { body: B, face: F, hair: H } : null;
@@ -251,14 +261,60 @@ export class RealisticCharacter implements CharacterRig {
     }
     const h = THREE.MathUtils.clamp(a.height, 1.5, 2.0) / REF_HEIGHT;
     this.model?.scale.setScalar(h);
+    // Les oreilles de lutin prennent la teinte du visage : elles suivent le réglage de peau.
+    const wear = wearOf(a.gear), head = wear?.head ?? wear?.costume?.head;
+    const tone = head?.type === 'lutin' && head.ears ? skinTint(a) : 1;
+    const key = gearKey(a.gear) + (tone === 1 ? '' : '|' + tone.toFixed(2));
+    if (this.model && key !== this.worn) {
+      this.worn = key;
+      this.dressed?.remove();
+      try {
+        this.dressed = wear ? dress(this.host(), wear, this.withRing, this.skinTone(tone)) : null;
+      } catch (err) {
+        console.warn('[IRL] Tenue non construite, tenue d’origine gardée.', err);
+        this.dressed = null;
+      }
+    }
     this.colors(a);
+  }
+
+  /** Couleur de la joue, lue dans la photo du visage (oreilles de lutin). */
+  private skinTone(gain: number): string | undefined {
+    const head = this.host().head[0], cheek = this.model!.getObjectByName('face_LCheek') as THREE.Bone | undefined;
+    const map = (head?.material as THREE.MeshStandardMaterial | undefined)?.map;
+    if (!map?.image || !cheek) return undefined;
+    const c = new THREE.Vector3().setFromMatrixPosition(head.skeleton.boneInverses[head.skeleton.bones.indexOf(cheek)].clone().invert());
+    const { position, uv } = head.geometry.attributes, p = new THREE.Vector3();
+    let best = 0, d = 9;
+    for (let i = 0; i < position.count; i++) {
+      const k = p.fromBufferAttribute(position, i).distanceTo(c);
+      if (k < d) { d = k; best = i; }
+    }
+    const cv = document.createElement('canvas');
+    cv.width = cv.height = 1;
+    const g = cv.getContext('2d')!, img = map.image as ImageBitmap;
+    const x = (uv.getX(best) % 1) * img.width, y = (uv.getY(best) % 1) * img.height;
+    g.drawImage(img, x - 6, y - 6, 12, 12, 0, 0, 1, 1);
+    const [r, v, b] = g.getImageData(0, 0, 1, 1).data;
+    return `rgb(${[r, v, b].map((c) => Math.min(255, Math.round(c * Math.pow(gain, 1 / 2.2)))).join(',')})`;
+  }
+
+  /** Pièces du modèle que les tenues de la boutique recouvrent. */
+  private host() {
+    const all: THREE.SkinnedMesh[] = [];
+    // Les pièces d'une tenue déjà portée n'ont pas de nom de matière : elles ne comptent pas.
+    this.model!.traverse((o) => { const m = o as THREE.SkinnedMesh; if (m.isSkinnedMesh && m.visible && (m.material as THREE.Material).name) all.push(m); });
+    const of = (name: string) => all.filter((m) => (m.material as THREE.Material).name === name);
+    const body = of('body');
+    // Une personne entièrement voilée est faite d'une seule pièce : elle sert de corps et de tête.
+    return { body: body.length ? body : all, head: of('head'), hair: of('opacity'), extras: [], hairExtras: [] };
   }
 
   /** Couleurs : peau (raccord visage / mains), yeux, cheveux, haut et bas. */
   private colors(a: Appearance): void {
     const p = this.parts;
     if (!p) return;
-    const tone = 1 + THREE.MathUtils.clamp(a.realSkin ?? 0, -1, 1) * 0.32;
+    const tone = skinTint(a);
     const faceSkin = skinAverage(p.face.head), bodySkin = p.body.handSkin ?? skinAverage(p.body.body);
     // Les mains du corps prennent la teinte du visage greffé.
     this.bodyU.uSkinGain.value.set(faceSkin.r / bodySkin.r, faceSkin.g / bodySkin.g, faceSkin.b / bodySkin.b).multiplyScalar(tone);
@@ -333,6 +389,7 @@ export class RealisticCharacter implements CharacterRig {
   }
 
   dispose(): void {
+    this.dressed?.remove();
     this.mocap?.dispose();
   }
 }

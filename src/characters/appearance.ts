@@ -1,3 +1,5 @@
+import type { Gear } from '../shop/catalog';
+
 /**
  * Apparence du personnage du joueur.
  * Ces réglages pilotent aujourd'hui le personnage provisoire, et demain
@@ -65,6 +67,8 @@ export type Appearance = {
   pantsColor: string;
   shoesColor: string;
   shoeStyle: ShoeStyle;
+  /** Articles de la boutique portés (tenue, tête, dos). */
+  gear?: Gear;
 };
 
 export const SKIN_TONES = ['#f3d2bf', '#e8b896', '#d99a6c', '#c98558', '#a5673f', '#7d4a2c', '#5a3420'];

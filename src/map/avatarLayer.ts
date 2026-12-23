@@ -103,6 +103,13 @@ export class AvatarLayer implements CustomLayerInterface {
     this.scene.add(rig.object);
   }
 
+  private asleep = false;
+  /** Écran plein par-dessus la carte (boutique) : on arrête de la redessiner pour laisser toute la puissance à l'écran. */
+  sleep(on: boolean): void {
+    this.asleep = on;
+    if (!on) this.map?.triggerRepaint();
+  }
+
   setPose(p: LngLat, headingDeg: number, speed: number, dt: number, turnRate = 0): void {
     this.position = p;
     this.turnRate = turnRate;
@@ -164,6 +171,6 @@ export class AvatarLayer implements CustomLayerInterface {
     // Le personnage reste toujours visible, même derrière un immeuble.
     this.renderer.clearDepth();
     this.renderer.render(this.scene, this.camera);
-    this.map.triggerRepaint();
+    if (!this.asleep) this.map.triggerRepaint();
   }
 }

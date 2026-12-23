@@ -1,4 +1,5 @@
 import type {Outfit} from '../characters/appearance';
+import {ITEMS,itemById} from '../shop/catalog';
 import {distanceMeters,type LngLat} from '../core/geo';
 
 export const shops=[
@@ -27,12 +28,12 @@ export const items=[
 ];
 export type Site=LngLat & {shop:number;label:string};
 export type District={home:LngLat;sites:Site[]};
-export type Save={gear:number[];meters:number;visited:number;claimed:number;owned:number[];original:Look|null;cash:number;bank:number;bag:number[];jobs:number;log:string[];
+export type Save={gear:number[];meters:number;visited:number;claimed:number;owned:number[];items:string[];original:Look|null;cash:number;bank:number;bag:number[];jobs:number;log:string[];
   areas:District[];job:Site|null;boost:number};
 export const key='irl.economy.v1';
 export const range=10;
 export function fresh():Save{
-  return {gear:[],meters:0,visited:0,claimed:0,owned:[],original:null,cash:500,bank:0,bag:items.map(()=>0),jobs:0,log:[],areas:[],job:null,boost:0};
+  return {gear:[],meters:0,visited:0,claimed:0,owned:[],items:[],original:null,cash:500,bank:0,bag:items.map(()=>0),jobs:0,log:[],areas:[],job:null,boost:0};
 }
 export function restore(raw:string|null):Save{
   if(!raw)return fresh();
@@ -42,7 +43,9 @@ export function restore(raw:string|null):Save{
   }
   const point=(p:LngLat)=>p && Number.isFinite(p.lat)&&Number.isFinite(p.lng);
   const site=(p:Site)=>point(p)&&Number.isInteger(p.shop)&&!!shops[p.shop]&&typeof p.label==='string';
-  if(!Array.isArray(s.owned)||!s.owned.every(i=>Number.isInteger(i)&&skins[i])||!Array.isArray(s.bag)||s.bag.length!==items.length||
+  // Parties d'avant la nouvelle boutique : les tenues achetées par numéro passent dans le casier.
+  if(!Array.isArray(s.items))s.items=ITEMS.filter(i=>i.legacy!==undefined&&Array.isArray(s.owned)&&s.owned.includes(i.legacy)).map(i=>i.id);
+  if(!Array.isArray(s.owned)||!s.owned.every(Number.isInteger)||!s.items.every(i=>typeof i==='string')||!Array.isArray(s.bag)||s.bag.length!==items.length||
     ![s.cash,s.bank,...s.bag,s.jobs,s.boost].every(v=>Number.isSafeInteger(v)&&v>=0)||
     !Array.isArray(s.log)||!s.log.every(x=>typeof x==='string')||
     !Array.isArray(s.areas)||!s.areas.every(a=>point(a.home)&&a.sites.length>=4&&a.sites.every(site))||
@@ -60,7 +63,7 @@ export function experience(s:Save){
   return {xp,level,progress:(xp-from)/(to-from)};
 }
 export function payout(s:Save){return 150+s.boost+(s.bag[2]?25:0);}
-export type Action={type:'purchase';id:number}|{type:'skin';id:number}|{type:'buy'|'use';id:number}|{type:'bank';deposit:number}|{type:'take'|'deliver'|'cancel'};
+export type Action={type:'purchase';id:number}|{type:'skin';id:string}|{type:'buy'|'use';id:number}|{type:'bank';deposit:number}|{type:'take'|'deliver'|'cancel'};
 // Une seule écriture par opération, y compris le retrait du colis et son paiement.
 export function transact(s:Save,a:Action,area:District,index:number,p:LngLat):string{
   const site=area.sites[index];
@@ -75,11 +78,11 @@ export function transact(s:Save,a:Action,area:District,index:number,p:LngLat):st
       message=item.name+' · −$'+item.price+' · Ajouté au sac';break;
     }
     case 'skin':{
-      const look=skins[a.id];
-      if(!look||s.owned.includes(a.id))throw Error('Tenue indisponible');
+      const look=itemById(a.id);
+      if(!look||s.items.includes(a.id))throw Error('Article indisponible');
       if(s.cash<look.price)throw Error('Espèces insuffisantes');
-      s.cash-=look.price;s.owned.push(a.id);
-      message=look.name+' · −$'+look.price;break;
+      s.cash-=look.price;s.items.push(a.id);
+      message=look.name+' · '+(look.price?'−$'+look.price:'offert');break;
     }
     case 'buy':{
       const item=items[a.id];
@@ -121,14 +124,3 @@ export function transact(s:Save,a:Action,area:District,index:number,p:LngLat):st
   return message;
 }
 export type Look={outfit:Outfit;topColor:string;pantsColor:string;shoesColor:string;jacketColor:string;jacket:boolean};
-function style(name:string,price:number,outfit:Look['outfit'],top:string,bottom:string,shoes:string){
-  return {name,price,look:{outfit,topColor:top,pantsColor:bottom,shoesColor:shoes,jacketColor:top,jacket:outfit==='chemise'}};
-}
-export const skins=[
-  style('Lagune',90,'debardeur','#17bda5','#1f354f','#fff7db'),
-  style('Riviera',145,'chemise','#ffe4b9','#3677aa','#bc6738'),
-  style('Bitume',180,'debardeur','#333943','#131721','#e8fa62'),
-  style('Grenat',260,'chemise','#a12749','#231c35','#ffdcbc'),
-  style('Ultraviolet',420,'debardeur','#9557ff','#242a58','#5cffe2'),
-  style('Minuit',720,'chemise','#101931','#14141b','#ffc857')
-];

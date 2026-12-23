@@ -6,6 +6,8 @@ import { DEFAULT_APPEARANCE, type Appearance } from './appearance';
 import { Gait } from './gait';
 import { INK, type CharacterRig } from './rig';
 import { MANNEQUIN_BONES, SkeletonDriver } from './skeletonDriver';
+import { gearKey, wearOf } from '../shop/catalog';
+import { dress, type Dressed } from './costume/build';
 import { loadMoves, moveSetFor, MocapAnimator } from './mocap';
 import { FootLock } from './footLock';
 
@@ -330,7 +332,9 @@ export class StylizedCharacter implements CharacterRig {
 
   static async create(a: Appearance = DEFAULT_APPEARANCE, withRing = true): Promise<StylizedCharacter> {
     await preloadStylized();
-    return new StylizedCharacter(a, withRing);
+    const c = new StylizedCharacter(a, withRing);
+    c.dressUp(a);
+    return c;
   }
 
   private build(a: Appearance): void {
@@ -867,8 +871,36 @@ void main() {
   applyAppearance(a: Appearance): void {
     const sex: Sex = a.traits < 0.5 ? 'f' : 'm';
 
+    // La tenue de la boutique est retirée puis remise : elle se pose sur le corps tel qu'il est réglé.
+    this.dressed?.remove();
+    this.dressed = null;
     if (sex !== this.sex) this.build(a);
     else this.style(a);
+    // Pendant qu'on fait glisser un réglage du créateur, la tenue n'est refaite qu'une fois le doigt posé.
+    window.clearTimeout(this.dressLater);
+    const key = gearKey(a.gear);
+    if (key !== this.worn) this.dressUp(a);
+    else if (key !== '||') this.dressLater = window.setTimeout(() => this.dressUp(a), 180);
+  }
+
+  private worn = '||';
+  private dressLater = 0;
+  private dressed: Dressed | null = null;
+  private dressUp(a: Appearance): void {
+    const wear = wearOf(a.gear), body = this.body;
+    this.worn = gearKey(a.gear);
+    if (!wear || !body) return;
+    const same: THREE.SkinnedMesh[] = [body], extras: THREE.Object3D[] = [];
+    const face = new Set<THREE.Object3D>(this.faceMeshes);
+    const hair: THREE.Object3D[] = this.extraHair ? [this.extraHair] : [];
+    this.model!.traverse((o) => {
+      const m = o as THREE.SkinnedMesh;
+      if (!m.isMesh || m === body) return;
+      for (let q: THREE.Object3D | null = m; q; q = q.parent) if (hair.includes(q)) return;
+      if (m.isSkinnedMesh && m.geometry === body.geometry) same.push(m);
+      else if (!face.has(m) && !/brow/i.test(m.name)) extras.push(m);
+    });
+    this.dressed = dress({ body: same, head: [], hair: [], extras, hairExtras: hair }, wear, this.withRing, a.skin);
   }
 
   update(dt: number, speed: number): void {
@@ -909,6 +941,8 @@ void main() {
   }
 
   dispose(): void {
+    window.clearTimeout(this.dressLater);
+    this.dressed?.remove();
     this.mocap?.dispose();
   }
 }
