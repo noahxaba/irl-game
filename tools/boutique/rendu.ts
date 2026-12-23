@@ -4,7 +4,7 @@
  */
 import * as THREE from 'three';
 import { createCharacter } from '../../src/characters/factory';
-import { DEFAULT_APPEARANCE } from '../../src/characters/appearance';
+import { DEFAULT_APPEARANCE, type Appearance } from '../../src/characters/appearance';
 import type { Gear } from '../../src/shop/catalog';
 import { sunsetEnvironment } from '../../src/core/envLight';
 
@@ -17,11 +17,13 @@ export type Shot = {
   /** Rotations (axe du monde x, y, z en radians) ajoutées aux os, pour la pose de la photo. */
   pose?: Record<string, [number, number, number]>;
   bg?: string; height?: number;
+  /** Réglages d'éditeur en plus (visage ou coiffure d'une autre personne, couleurs). */
+  mix?: Partial<Appearance>;
 };
 
 async function shoot(s: Shot): Promise<string> {
   const { person = 'm05' } = s;
-  const rig = await createCharacter({ ...DEFAULT_APPEARANCE, person: person || undefined, traits: s.traits ?? 0.5, height: s.height ?? 1.78, gear: s.gear }, false);
+  const rig = await createCharacter({ ...DEFAULT_APPEARANCE, person: person || undefined, traits: s.traits ?? 0.5, height: s.height ?? 1.78, gear: s.gear, ...(s.mix ?? {}) }, false);
   renderer.setPixelRatio(1);
   renderer.setSize(s.w, s.h, false);
   renderer.domElement.style.width = s.w + 'px';

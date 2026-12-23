@@ -82,7 +82,13 @@ let bearing = 0;
 const controls = new TouchControls(container, hudRoot, { pick: () => null, player: () => player.position, bearing: () => bearing });
 const player = new Player(ORIGIN, controls, false);
 const labPerson = new URLSearchParams(location.search).get('person');
-const appearance = { ...(loadAppearance() ?? DEFAULT_APPEARANCE), ...(labPerson ? { person: labPerson } : {}) };
+const labMix: Record<string, string | number> = {};
+for (const k of ['realHead', 'realHair', 'realHairTint', 'realEyes', 'realTop', 'realBottom']) {
+  const v = new URLSearchParams(location.search).get(k);
+  if (v) labMix[k] = v.startsWith('_') ? '#' + v.slice(1) : v;
+}
+if (new URLSearchParams(location.search).get('realSkin')) labMix.realSkin = Number(new URLSearchParams(location.search).get('realSkin'));
+const appearance = { ...(loadAppearance() ?? DEFAULT_APPEARANCE), ...(labPerson ? { person: labPerson } : {}), ...labMix };
 let hero: CharacterRig = new ProceduralCharacter(appearance);
 hero.object.scale.setScalar(DISPLAY);
 scene.add(hero.object);

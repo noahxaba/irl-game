@@ -25,6 +25,31 @@ export function majorOf(name: string): number {
   return 0;
 }
 
+/**
+ * Sommets d'une pièce, exprimés dans la pose de repos du corps. Un visage ou une coiffure greffés viennent d'une
+ * autre personne : ils ont leurs propres matrices de liaison, donc une autre hauteur de tête au repos.
+ */
+export function restPositions(mesh: THREE.SkinnedMesh, body: THREE.SkinnedMesh): THREE.BufferAttribute {
+  const { position, skinIndex, skinWeight } = mesh.geometry.attributes;
+  if (mesh.skeleton === body.skeleton) return position as THREE.BufferAttribute;
+  const rest = new Map(body.skeleton.bones.map((b, i) => [b, body.skeleton.boneInverses[i]]));
+  const move = mesh.skeleton.bones.map((b, i) => {
+    const inv = rest.get(b);
+    return inv ? inv.clone().invert().multiply(mesh.skeleton.boneInverses[i]) : new THREE.Matrix4();
+  });
+  const out = new THREE.BufferAttribute(new Float32Array(position.count * 3), 3), p = new THREE.Vector3(), q = new THREE.Vector3(), sum = new THREE.Vector3();
+  for (let i = 0; i < position.count; i++) {
+    p.fromBufferAttribute(position, i);
+    sum.set(0, 0, 0);
+    for (let k = 0; k < 4; k++) {
+      const w = skinWeight.getComponent(i, k);
+      if (w) sum.addScaledVector(q.copy(p).applyMatrix4(move[skinIndex.getComponent(i, k)]), w);
+    }
+    out.setXYZ(i, sum.x, sum.y, sum.z);
+  }
+  return out;
+}
+
 /** Grille déroulée : nu cases autour (fermée), nv rangées dans la longueur. */
 export type Grid = { nu: number; nv: number; r: Float32Array; w: Float32Array };
 
@@ -54,7 +79,7 @@ export class BodyField {
     let t = 0;
     for (const mesh of meshes) {
       const map = mesh.skeleton.bones.map((b) => majorOf(b.name));
-      const { position, skinIndex, skinWeight } = mesh.geometry.attributes;
+      const { skinIndex, skinWeight } = mesh.geometry.attributes, position = restPositions(mesh, meshes[0]);
       const index = mesh.geometry.index!;
       for (let k = 0; k < index.count; k += 3, t++) {
         const w = this.weights.subarray(t * NB, t * NB + NB);

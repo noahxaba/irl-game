@@ -3,7 +3,7 @@ import {
   type Appearance,
 } from '../characters/appearance';
 import { Studio, type Framing } from './studio';
-import { DEFAULT_PERSON, PEOPLE } from '../characters/people';
+import { DEFAULT_PERSON, PEOPLE, hairsFor, mixable } from '../characters/people';
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string) => {
   const e = document.createElement(tag);
@@ -104,22 +104,26 @@ export function openCreator(
         buildTabs();
       }));
     let sexFilter: 'f' | 'm' | null = null;
-    /** Galerie de visages (vignettes tirées de public/ui/people.webp, dans l'ordre de PEOPLE). */
-    const gallery = () => {
+    /**
+     * Galerie de personnes (vignettes tirées de public/ui/people.webp, dans l'ordre de PEOPLE).
+     * `ids` limite les choix (visages séparables, coiffures qui tiennent sur le crâne) ; `get`/`put` disent quelle pièce on choisit.
+     */
+    const gallery = (label: string, get: () => string, put: (id: string) => void, ids?: () => string[], filterSex = true) => {
       const wrap = el('div', 'people');
       const draw = () => {
         wrap.replaceChildren();
+        const allowed = ids?.();
         PEOPLE.forEach((p, i) => {
-          if (sexFilter && p.sex !== sexFilter) return;
+          if (filterSex && sexFilter && p.sex !== sexFilter) return;
+          if (allowed && !allowed.includes(p.id)) return;
           const b = el('button', 'person');
           b.style.backgroundImage = 'url(./ui/people.webp)';
           b.style.backgroundPosition = `${((i % 10) / 9) * 100}% ${(Math.floor(i / 10) / 3) * 100}%`;
           b.setAttribute('aria-label', p.name);
           b.append(el('span', 'person-name', p.name));
-          if (a.person === p.id) b.classList.add('on');
+          if (get() === p.id) b.classList.add('on');
           b.addEventListener('click', () => {
-            lastPerson = p.id;
-            set('person', p.id);
+            put(p.id);
             wrap.querySelectorAll('.person').forEach((x) => x.classList.remove('on'));
             b.classList.add('on');
           });
@@ -127,13 +131,61 @@ export function openCreator(
         });
       };
       draw();
+      if (!filterSex) return [row(label), wrap];
       const filter = chips([{ id: 'tous', label: 'Tous' }, { id: 'f', label: 'Femmes' }, { id: 'm', label: 'Hommes' }], () => sexFilter ?? 'tous', (v) => {
         sexFilter = v === 'tous' ? null : (v as 'f' | 'm');
         draw();
       });
-      return [row('Qui es-tu ?', filter), wrap];
+      return [row(label, filter), wrap];
     };
+    /** Couleurs facultatives : la première pastille garde la couleur d'origine du modèle. */
+    /** Une tenue de la boutique recouvre les vêtements : on propose de la retirer pour les régler. */
+    const shopOutfit = () => row('Tenue de la boutique portée', (() => {
+      const off = el('button', 'btn small', 'La retirer pour régler mes vêtements');
+      off.addEventListener('click', () => { set('gear', { ...a.gear, tenue: undefined }); show('Tenue'); });
+      return off;
+    })());
+    const tints = (colors: string[], key: 'realHairTint' | 'realEyes' | 'realTop' | 'realBottom') => {
+      const wrap = el('div', 'swatches');
+      const pick = (b: HTMLElement, c: string | undefined) => {
+        b.addEventListener('click', () => {
+          set(key, c);
+          wrap.querySelectorAll('.swatch').forEach((x) => x.classList.remove('on'));
+          b.classList.add('on');
+        });
+        wrap.append(b);
+      };
+      const orig = el('button', 'swatch swatch-orig');
+      orig.setAttribute('aria-label', 'Couleur d’origine');
+      orig.title = 'Couleur d’origine';
+      if (!a[key]) orig.classList.add('on');
+      pick(orig, undefined);
+      for (const c of colors) {
+        const b = el('button', 'swatch');
+        b.style.background = c;
+        b.setAttribute('aria-label', c);
+        if (a[key] === c) b.classList.add('on');
+        pick(b, c);
+      }
+      return wrap;
+    };
+    const skinSlider = () => {
+      const s = el('input', 'slider') as HTMLInputElement;
+      s.type = 'range';
+      s.min = '-1';
+      s.max = '1';
+      s.step = '0.01';
+      s.value = String(a.realSkin ?? 0);
+      s.addEventListener('input', () => set('realSkin', Number(s.value) || undefined));
+      return s;
+    };
+    const faceOf = () => a.realHead ?? a.person ?? DEFAULT_PERSON;
+    const hairOf = () => (a.realHair && hairsFor(faceOf()).includes(a.realHair) ? a.realHair : faceOf());
 
+    /**
+     * Style réaliste : on part d'une vraie personne, puis on prend le visage, la coiffure et la tenue
+     * de qui on veut parmi les autres, et on change les couleurs.
+     */
     const realPages: Record<string, () => HTMLElement[]> = {
       Identité: () => {
         const name = el('input', 'name-input') as HTMLInputElement;
@@ -141,9 +193,37 @@ export function openCreator(
         name.maxLength = 16;
         name.value = a.name;
         name.addEventListener('input', () => set('name', name.value.trim()));
-        return [styleRow(), ...gallery(), row('Nom', name)];
+        const start = gallery('Point de départ', () => (a.realHead || a.realHair ? '' : (a.person ?? '')), (id) => {
+          lastPerson = id;
+          a = { ...a, person: id, realHead: undefined, realHair: undefined };
+          changed();
+        });
+        return [styleRow(), ...start, row('Nom', name)];
       },
-      Corps: () => [row('Taille', slider('height', 1.55, 1.98, 0.01))],
+      Visage: () => [
+        ...gallery('Visage de', faceOf, (id) => {
+          a = { ...a, realHead: id === a.person ? undefined : id };
+          changed();
+        }, () => PEOPLE.filter((p) => mixable(p.id)).map((p) => p.id)),
+        row('Teint (plus foncé ↔ plus clair)', skinSlider()),
+        row('Yeux', tints(EYE_COLORS, 'realEyes')),
+      ],
+      Coiffure: () => [
+        ...gallery('Coiffure de', hairOf, (id) => set('realHair', id === faceOf() ? undefined : id), () => hairsFor(faceOf()), false),
+        ...(hairsFor(faceOf()).length < 2 ? [el('div', 'creator-note', 'Cette coiffure fait partie de ce visage : choisis un autre visage pour en changer.')] : []),
+        row('Couleur', tints(HAIR_COLORS, 'realHairTint')),
+      ],
+      Tenue: () => [
+        ...gallery('Corps et tenue de', () => a.person ?? DEFAULT_PERSON, (id) => {
+          lastPerson = id;
+          set('person', id);
+        }),
+        ...(a.gear?.tenue ? [shopOutfit()] : [
+          row('Couleur du haut', tints(CLOTH_COLORS, 'realTop')),
+          row('Couleur du bas', tints(CLOTH_COLORS, 'realBottom')),
+        ]),
+        row('Taille', slider('height', 1.55, 1.98, 0.01)),
+      ],
     };
 
     const pages: Record<string, () => HTMLElement[]> = {
@@ -186,11 +266,7 @@ export function openCreator(
         row('Sourire', slider('smile', 0, 1, 0.01)),
       ],
       Tenue: () => a.gear?.tenue ? [
-        row('Tenue de la boutique portée', (() => {
-          const off = el('button', 'btn small', 'La retirer pour régler mes vêtements');
-          off.addEventListener('click', () => { set('gear', { ...a.gear, tenue: undefined }); show('Tenue'); });
-          return off;
-        })()),
+        shopOutfit(),
       ] : [
         row('Haut', chips(OUTFITS, () => (a.outfit === 'chemise' ? 'tshirt' : a.outfit), (v) => {
           set('outfit', v);
@@ -205,7 +281,7 @@ export function openCreator(
       ],
     };
 
-    const framing: Record<string, Framing> = { Identité: 'buste', Cheveux: 'visage', Visage: 'visage', Corps: 'corps', Tenue: 'corps' };
+    const framing: Record<string, Framing> = { Identité: 'buste', Cheveux: 'visage', Coiffure: 'visage', Visage: 'visage', Corps: 'corps', Tenue: 'corps' };
     let tabButtons: Record<string, HTMLButtonElement> = {};
     const current = () => (a.person ? realPages : pages);
     const show = (name: string) => {

@@ -20,6 +20,18 @@ export type Appearance = {
    * Vide = ancien personnage stylisé réglable trait par trait.
    */
   person?: string;
+  /**
+   * Éditeur universel réaliste (pièces tirées d'autres personnes) : visage, coiffure, et couleurs.
+   * Vide = la pièce ou la couleur d'origine de la personne choisie.
+   */
+  realHead?: string;
+  realHair?: string;
+  realHairTint?: string;
+  realEyes?: string;
+  realTop?: string;
+  realBottom?: string;
+  /** Teinte de peau : -1 plus foncée … 1 plus claire. */
+  realSkin?: number;
   skin: string;
   hairStyle: HairStyle;
   hairColor: string;

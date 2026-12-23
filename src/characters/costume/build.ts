@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { BodyField, MAJOR, NB, Surface, drape, majorOf, rigid, rigidGrid, type Anchor, type Bone } from './field';
+import { BodyField, MAJOR, NB, Surface, drape, majorOf, restPositions, rigid, rigidGrid, type Anchor, type Bone } from './field';
 import { cloth, fur, metal, noise, plain } from './fabrics';
 import type { BackGear, Cloth, Costume, HeadGear, Wear } from './types';
 
@@ -55,13 +55,21 @@ class Tailor {
     // Crâne : centre et sommet, mesurés au-dessus des sourcils.
     let lo = 9, hi = -9, top = -9;
     for (const m of host.head.length ? host.head : host.body) {
-      const p = m.geometry.attributes.position;
+      const p = this.rest(m);
       for (let i = 0; i < p.count; i++) if (p.getY(i) > this.brow) {
         lo = Math.min(lo, p.getZ(i)); hi = Math.max(hi, p.getZ(i)); top = Math.max(top, p.getY(i));
       }
     }
     this.headZ = (lo + hi) / 2;
     this.crown = top;
+  }
+
+  private readonly rests = new Map<THREE.SkinnedMesh, THREE.BufferAttribute>();
+  /** Sommets d'une pièce dans la pose de repos du corps (visage greffé compris). */
+  private rest(m: THREE.SkinnedMesh): THREE.BufferAttribute {
+    let p = this.rests.get(m);
+    if (!p) this.rests.set(m, (p = restPositions(m, this.host.body[0])));
+    return p;
   }
 
   // --- Assemblage -------------------------------------------------------------------------------
@@ -288,7 +296,7 @@ class Tailor {
       }, 0.245);
     if (this.robe) for (let q = 0; q < nv; q++) {
       // Sous une robe, les manches larges gonflent les flancs : on revient à une carrure ordinaire.
-      const y = yb + (q / (nv - 1)) * L, cap = mix(0.135, 0.165, smooth(waist, j.upperarm_l.y - 0.1, y));
+      const y = yb + (q / (nv - 1)) * L, cap = mix(0.135, 0.165, smooth(waist, j.upperarm_l.y - 0.1, y)) + 0.055 * (1 - smooth(crotch + 0.06, waist, y));
       if (y < yc + 0.03) for (let i = 0; i < nu; i++) g.r[q * nu + i] = Math.min(cap, g.r[q * nu + i]);
     }
     drape(g, long ? 26 : 14, 3);
@@ -542,7 +550,7 @@ class Tailor {
         const up = smooth(crotch - 0.02, T.y + 0.05, y), knee = smooth(K.y - 0.05, K.y + 0.05, y), low = smooth(A.y - 0.02, A.y + 0.06, y);
         for (let i = 0; i < 40; i++) {
           const o = (q * 40 + i) * NB;
-          g.r[q * 40 + i] = y > crotch ? Math.min(0.092, g.r[q * 40 + i]) : mix(0.042, 0.082, smooth(A.y, crotch, y)) + 0.008 * bell(y - (K.y - 0.12), 0.09);
+          g.r[q * 40 + i] = y > crotch ? Math.min(0.076, g.r[q * 40 + i]) : mix(0.042, 0.082, smooth(A.y, crotch, y)) + 0.008 * bell(y - (K.y - 0.12), 0.09);
           g.w[o + hip] = up; g.w[o + th] = (1 - up) * knee; g.w[o + ca] = (1 - up) * (1 - knee) * low; g.w[o + fo] = (1 - up) * (1 - knee) * (1 - low);
         }
       }
@@ -687,13 +695,13 @@ class Tailor {
     if (h.type !== 'renne') {
       // Cheveux : on ne garde que ce qui dépasse naturellement sous le bord.
       for (const m of this.host.hair) {
-        const P = m.geometry.attributes.position;
+        const P = this.rest(m);
         this.trim(m, (_g, a, b, c) => [a, b, c].every((i) => P.getY(i) - lift(P.getZ(i)) < y0 + 0.006));
       }
       this.hide(this.host.hairExtras);
       // Le dessus du crâne n'est plus dessiné : il ne peut pas percer le chapeau.
       for (const m of this.host.head.length ? this.host.head : this.host.body) {
-        const P = m.geometry.attributes.position;
+        const P = this.rest(m);
         this.trim(m, (_g, a, b, c) => [a, b, c].some((i) => P.getY(i) - lift(P.getZ(i)) < y0 + 0.022));
       }
     }
@@ -960,7 +968,9 @@ class Tailor {
     if (c) {
       const keep = new Set<number>([5, 4]);
       if (!c.gloves) for (const s of ['hand_l', 'hand_r'] as Bone[]) keep.add(MAJOR.indexOf(s));
-      if (host.head.length) { keep.delete(4); keep.delete(5); }
+      // Un voile fait partie du corps d'origine : sans chapeau, il reste en place (le crâne n'est pas modelé dessous).
+      const hat = wear.head ?? c.head;
+      if (host.head.length) { keep.delete(4); if (hat && hat.type !== 'renne') keep.delete(5); }
       this.robe = this.seesRobe();
       const wrist = Math.abs(this.j.hand_l.x) + (this.robe ? 0.022 : 0.004), hands = [MAJOR.indexOf('hand_l'), MAJOR.indexOf('hand_r')];
       for (const m of host.body) {
@@ -971,7 +981,7 @@ class Tailor {
       }
       // Un voile qui descend le long des bras traverserait les manches : on n'en garde que le haut.
       for (const m of [...host.head, ...host.hair]) {
-        const P = m.geometry.attributes.position;
+        const P = this.rest(m);
         this.trim(m, (g, a, b, d) => !/^(upperarm|lowerarm|hand)/.test(MAJOR[g]) && Math.max(Math.abs(P.getX(a)), Math.abs(P.getX(b)), Math.abs(P.getX(d))) < 0.19);
       }
       this.hide(host.extras);
