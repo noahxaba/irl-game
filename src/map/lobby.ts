@@ -1,3 +1,4 @@
+import {winterNight} from './winterNight';
 import {stamp as icon,type Mark} from './ink';
 import type {Hud} from '../ui/hud';
 import {payout} from './economy';
@@ -31,12 +32,34 @@ async function fullscreen(exit:boolean){
 export class Lobby{
   private sheet=div('overlay irl-sheet');
   private intro=div('overlay irl-intro');
+  private stopWeather?:()=>void;
   private choices=div('irl-choices');
   constructor(private hud:Hud,private district:DistrictUI,private build:string,
       private edit:()=>void,private gps:()=>void){
     const {root,menuBtn,actionBtn}=hud;
     this.intro.innerHTML=`
-      <div class="winter-logo"><h1>IRL</h1><span>MONDE LIBRE</span></div>
+      <div class="winter-city"></div>
+      <h1 class="winter-logo" aria-label="IRL · Monde libre">
+        <svg viewBox="0 0 250 162" aria-hidden="true">
+          <defs>
+            <linearGradient id="irl-steel" x2=".15" y2="1">
+              <stop stop-color="#fff"/><stop offset=".25" stop-color="#c5dbed"/>
+              <stop offset=".48" stop-color="#f8ffff"/><stop offset=".51" stop-color="#9ab4ce"/>
+              <stop offset=".8" stop-color="#eaf6ff"/><stop offset="1" stop-color="#93acc8"/>
+            </linearGradient>
+            <path id="irl-type" fill-rule="evenodd" d="M12 9H49V122H12Z
+              M60 9H129L149 28V67L133 81L156 122H114L94 84V122H60Z
+              M94 33V60H111L116 55V38L111 33Z
+              M161 9H197V94H240L232 122H161Z"/>
+          </defs>
+          <use href="#irl-type" y="5" stroke="#04101f" stroke-width="8" fill="#15293d"/>
+          <use href="#irl-type" y="3" fill="#425e77" stroke="#8ba8bb"/>
+          <use href="#irl-type" fill="url(#irl-steel)" stroke="#effaff" stroke-width="1.5"/>
+          <path stroke="#ffcf83" stroke-width="2" d="M12 146H38M208 146H233"/>
+          <text x="125" y="152" text-anchor="middle" fill="#ffdda0" font-family="Outfit,sans-serif" font-weight="700" font-size="16" letter-spacing="3.6">MONDE LIBRE</text>
+        </svg>
+      </h1>
+      <canvas class="winter-weather" aria-hidden="true"></canvas>
       <img class="winter-cast" alt="" />
       <div class="winter-wish"><span>Joyeuses</span><span>Fêtes</span></div>`;
     const cast=this.intro.querySelector<HTMLImageElement>('.winter-cast')!;
@@ -54,6 +77,7 @@ export class Lobby{
     };
     update();window.setInterval(update,1000);
     root.append(date,this.intro);
+    this.stopWeather=winterNight(this.intro.querySelector<HTMLCanvasElement>('.winter-weather')!);
     void shoot(cast).catch(err=>console.warn("[IRL] Portrait de fête indisponible",err));
     const turn=div('overlay irl-turn');
     turn.append(icon('full'),div('irl-heading-title','Mode portrait'),div('','Tourne ton téléphone ou réduis la largeur de la fenêtre.'));
@@ -83,6 +107,7 @@ export class Lobby{
           const screenMode=screen.orientation as ScreenOrientation & {lock?:(value:string)=>Promise<void>};
           return screenMode?.lock?.('portrait');
         }).catch(()=>{});
+        this.stopWeather?.();
         this.intro.remove();resolve(choice);
       };
       const start=button(saved?'Reprendre la partie':'Jouer à Paris',()=>play(1),'irl-primary');

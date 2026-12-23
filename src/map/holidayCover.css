@@ -1,37 +1,50 @@
 @import url('https://fonts.googleapis.com/css2?family=UnifrakturCook:wght@700&display=swap');
 
-body #hud .irl-intro {
-  background:#061629 url('../art/paris-noel.png') center / 100% 100% no-repeat;
-  isolation:isolate;
+html:has(.irl-intro),html:has(.irl-intro) body,body:has(.irl-intro) #map{
+  background:#061629 url('../art/paris-noel.png') center / cover no-repeat;
 }
+body #hud .irl-intro{
+  position:fixed;inset:0;isolation:isolate;overflow:hidden;
+  width:100%;height:100%;padding:0;background:#061629;
+}
+.winter-city,.winter-weather{
+  position:absolute;inset:-1%;width:102%;height:102%;pointer-events:none;
+}
+.winter-city{
+  z-index:-1;background:#061629 url('../art/paris-noel.png') center / 100% 100% no-repeat;
+}
+@media(display-mode:standalone),(display-mode:fullscreen){
+  .winter-city,.winter-weather{
+    top:calc(-1% - var(--cap,0px));height:calc(102% + var(--cap,0px));
+  }
+}
+.winter-weather{z-index:2}
 #hud .irl-intro::after{
   z-index:1;pointer-events:none;
-  background:linear-gradient(180deg,transparent 51%,#02142b20 62%,#020d21de 77%,#020d21a6 92%,transparent 98%);
+  background:linear-gradient(180deg,transparent 37%,#25579323 50%,#76cbfe42 62%,#051931c9 73%,#020d21b8 88%,transparent 98%);
 }
 .winter-logo,.winter-cast,.winter-wish{position:absolute;pointer-events:none}
-.winter-logo{
-  top:max(7%,calc(env(safe-area-inset-top) + 5px));left:6%;
-  transform:rotate(-5deg);text-align:center;z-index:3;
-  filter:drop-shadow(0 3px 1px #030816);
+#hud .irl-intro .winter-logo{
+  top:max(8%,calc(env(safe-area-inset-top) + 10px));left:5%;
+  width:min(41vw,20dvh);z-index:3;line-height:0;margin:0;
+  filter:drop-shadow(0 3px 4px #010817);-webkit-text-stroke:0;text-shadow:none;
 }
-#hud .winter-logo h1{
-  font:400 min(32vw,15dvh)/.84 var(--display);
-  letter-spacing:-.03em;color:#fcfaf0;margin:0;
-  -webkit-text-stroke:.065em #080d17;text-shadow:0 .038em #951923,0 .07em #080d17;
+.winter-logo svg{width:100%;height:auto;overflow:visible}
+.winter-logo:after{
+  content:'';position:absolute;inset:2% 14% auto auto;width:23%;aspect-ratio:1;
+  background:radial-gradient(closest-side,#fff,#bcecff88 15%,transparent);
+  mix-blend-mode:screen;animation:winter-glint 5s ease-in-out infinite;
 }
-#hud .winter-logo span{
-  display:block;margin-top:.18em;background:#b81721;color:white;
-  border:2px solid #0a0c11;border-radius:4px;padding:.2em .48em;
-  font:900 min(3.1vw,1.52dvh)/1 Outfit,sans-serif;letter-spacing:.11em;
-}
+@keyframes winter-glint{0%,60%,100%{opacity:0}76%{opacity:1}}
+@media(prefers-reduced-motion:reduce){.winter-logo:after{animation:none;opacity:0}}
 .winter-cast{
-  z-index:0;top:21%;height:55%;width:auto;max-width:none;left:48%;
-  transform:translateX(-50%);filter:contrast(1.13) saturate(1.15) drop-shadow(0 0 6px #b8edff65);
+  z-index:0;top:19%;height:59%;width:auto;max-width:none;left:49%;
+  transform:translateX(-50%);filter:contrast(1.08) saturate(.82) drop-shadow(3px -1px 5px #addfff70);
   mask-image:linear-gradient(#000 77%,transparent);
 }
 .winter-cast:not([src]){visibility:hidden}
 .winter-wish{
-  right:6%;top:54%;z-index:2;transform:rotate(-9deg);
+  right:6%;top:54%;z-index:3;transform:rotate(-9deg);
   font:700 min(13.6vw,6.7dvh)/.9 'UnifrakturCook',Georgia,serif;
   text-align:center;letter-spacing:-.035em;
   filter:drop-shadow(0 2px #86250e) drop-shadow(0 3px 2px #110c10);
@@ -44,7 +57,7 @@ body #hud .irl-intro {
 }
 .winter-wish span+span{font-size:1.24em}
 #hud .irl-intro .irl-choices{
-  z-index:3;width:min(86%,390px);left:50%;right:auto;transform:translateX(-50%);
+  z-index:4;width:min(86%,390px);left:50%;right:auto;transform:translateX(-50%);
   bottom:max(5.2%,calc(env(safe-area-inset-bottom) + 10px));gap:min(1.15dvh,10px);
 }
 #hud .irl-intro .irl-primary{
