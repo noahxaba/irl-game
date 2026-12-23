@@ -13,6 +13,11 @@ export type ShoeStyle = 'basket' | 'montante' | 'running';
 
 export type Appearance = {
   name: string;
+  /**
+   * Personne réaliste choisie (identifiant de src/characters/people.ts) : visage, corps et tenue photo.
+   * Vide = ancien personnage stylisé réglable trait par trait.
+   */
+  person?: string;
   skin: string;
   hairStyle: HairStyle;
   hairColor: string;
@@ -98,6 +103,7 @@ export const BEARDS: { id: Beard; label: string }[] = [
 
 export const DEFAULT_APPEARANCE: Appearance = {
   name: '',
+  person: 'm04',
   skin: '#c98558',
   hairStyle: 'boucles',
   hairColor: '#141014',

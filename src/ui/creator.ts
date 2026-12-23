@@ -3,6 +3,7 @@ import {
   type Appearance,
 } from '../characters/appearance';
 import { Studio, type Framing } from './studio';
+import { DEFAULT_PERSON, PEOPLE } from '../characters/people';
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string) => {
   const e = document.createElement(tag);
@@ -93,6 +94,58 @@ export function openCreator(
       return s;
     };
 
+    /** Réaliste (une vraie personne choisie dans la galerie) ou dessin animé (réglable trait par trait). */
+    const STYLES = [{ id: 'reel', label: 'Réaliste' }, { id: 'cartoon', label: 'Dessin animé' }] as const;
+    let lastPerson = a.person ?? DEFAULT_PERSON;
+    const styleRow = () =>
+      row('Style', chips([...STYLES], () => (a.person ? 'reel' : 'cartoon'), (v) => {
+        if (a.person) lastPerson = a.person;
+        set('person', v === 'reel' ? lastPerson : undefined);
+        buildTabs();
+      }));
+    let sexFilter: 'f' | 'm' | null = null;
+    /** Galerie de visages (vignettes tirées de public/ui/people.webp, dans l'ordre de PEOPLE). */
+    const gallery = () => {
+      const wrap = el('div', 'people');
+      const draw = () => {
+        wrap.replaceChildren();
+        PEOPLE.forEach((p, i) => {
+          if (sexFilter && p.sex !== sexFilter) return;
+          const b = el('button', 'person');
+          b.style.backgroundImage = 'url(./ui/people.webp)';
+          b.style.backgroundPosition = `${((i % 10) / 9) * 100}% ${(Math.floor(i / 10) / 3) * 100}%`;
+          b.setAttribute('aria-label', p.name);
+          b.append(el('span', 'person-name', p.name));
+          if (a.person === p.id) b.classList.add('on');
+          b.addEventListener('click', () => {
+            lastPerson = p.id;
+            set('person', p.id);
+            wrap.querySelectorAll('.person').forEach((x) => x.classList.remove('on'));
+            b.classList.add('on');
+          });
+          wrap.append(b);
+        });
+      };
+      draw();
+      const filter = chips([{ id: 'tous', label: 'Tous' }, { id: 'f', label: 'Femmes' }, { id: 'm', label: 'Hommes' }], () => sexFilter ?? 'tous', (v) => {
+        sexFilter = v === 'tous' ? null : (v as 'f' | 'm');
+        draw();
+      });
+      return [row('Qui es-tu ?', filter), wrap];
+    };
+
+    const realPages: Record<string, () => HTMLElement[]> = {
+      Identité: () => {
+        const name = el('input', 'name-input') as HTMLInputElement;
+        name.placeholder = 'Ton nom de joueur';
+        name.maxLength = 16;
+        name.value = a.name;
+        name.addEventListener('input', () => set('name', name.value.trim()));
+        return [styleRow(), ...gallery(), row('Nom', name)];
+      },
+      Corps: () => [row('Taille', slider('height', 1.55, 1.98, 0.01))],
+    };
+
     const pages: Record<string, () => HTMLElement[]> = {
       Identité: () => {
         const name = el('input', 'name-input') as HTMLInputElement;
@@ -106,7 +159,7 @@ export function openCreator(
           changed();
           show('Identité');
         });
-        return [row('Nom', name), row('Peau', swatches(SKIN_TONES, 'skin')), row('Inspiration', rnd)];
+        return [row('Nom', name), styleRow(), row('Peau', swatches(SKIN_TONES, 'skin')), row('Inspiration', rnd)];
       },
       Cheveux: () => [
         row('Coiffure', chips(HAIR_STYLES, () => a.hairStyle, (v) => set('hairStyle', v))),
@@ -147,19 +200,26 @@ export function openCreator(
     };
 
     const framing: Record<string, Framing> = { Identité: 'buste', Cheveux: 'visage', Visage: 'visage', Corps: 'corps', Tenue: 'corps' };
-    const tabButtons: Record<string, HTMLButtonElement> = {};
+    let tabButtons: Record<string, HTMLButtonElement> = {};
+    const current = () => (a.person ? realPages : pages);
     const show = (name: string) => {
-      body.replaceChildren(...pages[name]());
+      body.replaceChildren(...current()[name]());
       studio.setFraming(framing[name] ?? 'buste');
       Object.entries(tabButtons).forEach(([n, b]) => b.classList.toggle('on', n === name));
     };
-    for (const name of Object.keys(pages)) {
-      const b = el('button', 'tab', name);
-      b.addEventListener('click', () => show(name));
-      tabButtons[name] = b;
-      tabs.append(b);
-    }
-    show('Identité');
+    /** Onglets selon le style : la personne réaliste se choisit dans la galerie, le dessin animé se règle. */
+    const buildTabs = () => {
+      tabs.replaceChildren();
+      tabButtons = {};
+      for (const name of Object.keys(current())) {
+        const b = el('button', 'tab', name);
+        b.addEventListener('click', () => show(name));
+        tabButtons[name] = b;
+        tabs.append(b);
+      }
+      show('Identité');
+    };
+    buildTabs();
 
     const done = el('button', 'btn primary', firstTime ? 'C’est moi, on y va' : 'Valider');
     done.addEventListener('click', () => {

@@ -10,7 +10,9 @@ import './style.css';
 import { TouchControls } from './input/touchControls';
 import { Player } from './input/location';
 import { ProceduralCharacter, type CharacterRig } from './characters/rig';
-import { StylizedCharacter } from './characters/stylized';
+import { createCharacter } from './characters/factory';
+import { PEOPLE } from './characters/people';
+import { sunsetEnvironment } from './core/envLight';
 import { DEFAULT_APPEARANCE, HAIR_STYLES, SKIN_TONES, loadAppearance, randomAppearance } from './characters/appearance';
 
 const ORIGIN = { lng: 2.3637, lat: 48.8674 };
@@ -29,6 +31,8 @@ scene.background = new THREE.Color('#f3c6d3');
 scene.fog = new THREE.Fog('#f3c6d3', 45, 120);
 const camera = new THREE.PerspectiveCamera(42, 1, 0.5, 400);
 scene.add(new THREE.HemisphereLight(0xfff6df, 0x7787a0, 1.6));
+scene.environment = sunsetEnvironment(renderer);
+scene.environmentIntensity = 0.4;
 const sun = new THREE.DirectionalLight(0xffe6bc, 2.4);
 sun.position.set(-40, 60, 30);
 scene.add(sun);
@@ -77,13 +81,14 @@ let bearing = 0;
 // Labo sans carte : l'appui long avance dans la direction du doigt vue à l'écran.
 const controls = new TouchControls(container, hudRoot, { pick: () => null, player: () => player.position, bearing: () => bearing });
 const player = new Player(ORIGIN, controls, false);
-const appearance = loadAppearance() ?? DEFAULT_APPEARANCE;
+const labPerson = new URLSearchParams(location.search).get('person');
+const appearance = { ...(loadAppearance() ?? DEFAULT_APPEARANCE), ...(labPerson ? { person: labPerson } : {}) };
 let hero: CharacterRig = new ProceduralCharacter(appearance);
 hero.object.scale.setScalar(DISPLAY);
 scene.add(hero.object);
 /** Personnage stylisé (joueurs et PNJ) ou personnage simple construit en code. */
 async function useStylized(on: boolean): Promise<void> {
-  const next: CharacterRig = on ? await StylizedCharacter.create(appearance) : new ProceduralCharacter(appearance);
+  const next: CharacterRig = on ? await createCharacter(appearance) : new ProceduralCharacter(appearance);
   next.object.scale.setScalar(DISPLAY);
   scene.remove(hero.object);
   hero.dispose?.();
@@ -183,11 +188,14 @@ if (stylized) {
   void useStylized(true).then(() => {
     // Les passants prennent aussi le personnage stylisé, chacun avec une apparence tirée au hasard.
     for (const n of npcs) {
-      const rig = new StylizedCharacter(randomAppearance(), false);
-      rig.object.scale.setScalar(1.58);
-      scene.remove(n.rig.object);
-      n.rig = rig;
-      scene.add(rig.object);
+      // Passants réalistes si le héros l'est (une personne différente chacun), sinon stylisés.
+      const person = appearance.person ? PEOPLE[Math.floor(Math.random() * PEOPLE.length)].id : undefined;
+      void createCharacter({ ...randomAppearance(), person }, false).then((rig) => {
+        rig.object.scale.setScalar(1.58);
+        scene.remove(n.rig.object);
+        n.rig = rig;
+        scene.add(rig.object);
+      });
     }
   });
 }

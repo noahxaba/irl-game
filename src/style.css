@@ -116,6 +116,13 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #f3c6d3; col
 .swatch { width: 34px; height: 34px; border-radius: 50%; border: 2px solid var(--violet-deep); cursor: pointer; padding: 0; }
 .swatch.on { box-shadow: 0 0 0 3px #fff, 0 0 0 5px var(--violet-deep); }
 .slider { width: 100%; accent-color: #ff6fa3; height: 28px; }
+/* Galerie des personnes réalistes : vignettes du visage tirées d'une seule image (10 colonnes × 4 lignes). */
+.people { display: grid; grid-template-columns: repeat(auto-fill, minmax(68px, 1fr)); gap: 8px; }
+.person { position: relative; aspect-ratio: 1; border-radius: 14px; border: 2px solid var(--violet-deep); cursor: pointer; padding: 0;
+  background: #1b1325 no-repeat; background-size: 1000% 400%; overflow: hidden; }
+.person.on { box-shadow: 0 0 0 3px #fff, 0 0 0 5px var(--hot); }
+.person-name { position: absolute; left: 0; right: 0; bottom: 0; font-size: 11px; font-weight: 700; color: #fff;
+  background: linear-gradient(transparent, #000a); padding: 8px 2px 3px; }
 .name-input { font: inherit; font-size: 17px; padding: 10px 12px; border: 2px solid var(--violet-deep); border-radius: 12px; background: #fff; color: var(--ink); }
 .creator-footer { display: flex; flex-direction: column; }
 /* Créateur en page à part : boutique floue, personnage cadré de près, panneau en bas. */

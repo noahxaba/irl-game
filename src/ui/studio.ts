@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { Appearance } from '../characters/appearance';
-import { StylizedCharacter } from '../characters/stylized';
+import { createCharacter, type AppearanceRig } from '../characters/factory';
+import { sunsetEnvironment } from '../core/envLight';
 
 /** Cadrages du studio : corps entier, buste, visage. */
 export type Framing = 'corps' | 'buste' | 'visage';
@@ -95,7 +96,10 @@ export class Studio {
   private readonly renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
   private readonly scene = new THREE.Scene();
   private readonly camera = new THREE.PerspectiveCamera(30, 1, 0.05, 50);
-  private rig: StylizedCharacter | null = null;
+  private rig: AppearanceRig | null = null;
+  /** Style du personnage affiché (réaliste ou dessin animé) : on le reconstruit quand il change. */
+  private realistic = false;
+  private loading = 0;
   private frame: Framing = 'buste';
   private cam = { ...FRAMES.buste };
   private yaw = 0;
@@ -139,18 +143,31 @@ export class Studio {
     c.addEventListener('pointerup', up);
     c.addEventListener('pointercancel', up);
 
-    void StylizedCharacter.create(appearance, false).then((rig) => {
-      if (!this.alive) return;
+    this.scene.environment = sunsetEnvironment(this.renderer);
+    this.scene.environmentIntensity = 0.45;
+    this.load(appearance);
+    this.raf = requestAnimationFrame(this.tick);
+  }
+
+  private load(a: Appearance): void {
+    this.realistic = !!a.person;
+    const id = ++this.loading;
+    void createCharacter(a, false).then((rig) => {
+      if (!this.alive || id !== this.loading) return rig.dispose?.();
+      if (this.rig) {
+        this.scene.remove(this.rig.object);
+        this.rig.dispose?.();
+      }
+      rig.object.rotation.y = this.yaw;
       this.rig = rig;
-      this.height = appearance.height / 1.75;
       this.scene.add(rig.object);
     });
-    this.raf = requestAnimationFrame(this.tick);
   }
 
   setAppearance(a: Appearance): void {
     this.height = a.height / 1.75;
-    this.rig?.applyAppearance(a);
+    if (!!a.person !== this.realistic) this.load(a);
+    else this.rig?.applyAppearance(a);
   }
 
   /** Change le cadrage en douceur (visage pour les cheveux, corps pour la tenue…). */

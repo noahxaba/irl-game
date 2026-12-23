@@ -3,6 +3,8 @@ import type { CustomLayerInterface, Map as MlMap } from 'maplibre-gl';
 import * as THREE from 'three';
 import type { LngLat } from '../core/geo';
 import { ProceduralCharacter, type CharacterRig } from '../characters/rig';
+import { sunsetEnvironment } from '../core/envLight';
+import { SUN_DIR, shadowsWanted } from './sunShadows';
 
 /**
  * Calque MapLibre qui dessine des objets Three.js à des coordonnées réelles.
@@ -37,15 +39,33 @@ export class AvatarLayer implements CustomLayerInterface {
     this.position = start;
     this.scene.add(this.rig.object);
     const shadow = new THREE.Mesh(new THREE.CircleGeometry(.52, 28),
-      new THREE.MeshBasicMaterial({color:0x1b2533, transparent:true, opacity:.34,depthWrite:false}));
+      new THREE.MeshBasicMaterial({color:0x1b2533, transparent:true, opacity:shadowsWanted ? .2 : .34,depthWrite:false}));
     shadow.rotation.x = -Math.PI/2;
     shadow.scale.set(1, .66, 1);
     shadow.position.y = .008;
     this.scene.add(shadow);
     this.scene.add(new THREE.HemisphereLight(0xfff6df, 0x7787a0, 1.6));
     const sun = new THREE.DirectionalLight(0xffe6bc, 2.4);
-    sun.position.set(-40, 60, 30);
-    this.scene.add(sun);
+    // Même soleil que la ville : l'ombre du personnage part dans le même sens que celle des immeubles.
+    sun.position.copy(SUN_DIR).multiplyScalar(10);
+    this.scene.add(sun, sun.target);
+    if (shadowsWanted) {
+      sun.castShadow = true;
+      sun.shadow.mapSize.set(512, 512);
+      const cam = sun.shadow.camera as THREE.OrthographicCamera;
+      cam.left = cam.bottom = -2.2;
+      cam.right = cam.top = 2.2;
+      cam.near = 0.5;
+      cam.far = 30;
+      sun.shadow.bias = -0.001;
+      sun.shadow.radius = 3;
+      // Ombre portée du personnage sur la chaussée (plaque transparente qui ne montre que l'ombre).
+      const catcher = new THREE.Mesh(new THREE.PlaneGeometry(6, 6), new THREE.ShadowMaterial({ color: 0x2a1640, opacity: 0.42, depthWrite: false }));
+      catcher.rotation.x = -Math.PI / 2;
+      catcher.position.y = 0.01;
+      catcher.receiveShadow = true;
+      this.scene.add(catcher);
+    }
     // Contre-jour rosé du coucher de soleil : détache la silhouette du sol.
     const rim = new THREE.DirectionalLight(0xff9ec4, 1.4);
     rim.position.set(30, 25, -50);
@@ -73,6 +93,8 @@ export class AvatarLayer implements CustomLayerInterface {
     this.map = map;
     this.renderer = new THREE.WebGLRenderer({ canvas: map.getCanvas(), context: gl, antialias: true });
     this.renderer.autoClear = false;
+    this.renderer.shadowMap.enabled = shadowsWanted;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
   }
 
   render(_gl: WebGLRenderingContext | WebGL2RenderingContext, options: maplibregl.CustomRenderMethodInput): void {
@@ -109,6 +131,12 @@ export class AvatarLayer implements CustomLayerInterface {
 
     const m = new THREE.Matrix4().fromArray(options.defaultProjectionData.mainMatrix as unknown as number[]);
     this.camera.projectionMatrix = m.multiply(world);
+    if (!this.scene.environment) {
+      // Reflets du ciel du soir sur la peau, les cheveux et les tissus des personnages réalistes.
+      this.renderer.resetState();
+      this.scene.environment = sunsetEnvironment(this.renderer);
+      this.scene.environmentIntensity = 0.4;
+    }
     this.renderer.resetState();
     // Le personnage reste toujours visible, même derrière un immeuble.
     this.renderer.clearDepth();

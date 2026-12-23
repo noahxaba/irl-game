@@ -10,6 +10,7 @@ import type { CustomLayerInterface, Map as MlMap } from 'maplibre-gl';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { distanceMeters, type LngLat } from '../core/geo';
+import { SunShadows } from './sunShadows';
 import { buildingView, buildingGeometrySteps, buildingMaterial, hasPitchedRoof, type BuildingHint, type Footprint } from './buildings';
 
 /**
@@ -343,6 +344,8 @@ export class CityDecorLayer implements CustomLayerInterface {
   private readonly stripes = stripeKind();
   private readonly roofProps = roofPropKind();
   private readonly buildingMesh = new THREE.Mesh(new THREE.BufferGeometry(), buildingMaterial());
+  /** Ombres portées du soleil (immeubles, arbres, mobilier) autour du joueur. */
+  readonly shadows = new SunShadows(this.season.sun, this.scene);
   private origin: LngLat | null = null;
   private center: LngLat;
   /** Centre du décor : un peu devant le joueur, là où regarde la caméra, pour que tout soit prêt avant d'y arriver. */
@@ -384,6 +387,10 @@ export class CityDecorLayer implements CustomLayerInterface {
     this.buildingMesh.frustumCulled = false;
     for (const k of [this.trees, this.pines, this.poplars, this.bushes, this.lamps, this.seats, this.stripes, this.roofProps]) this.scene.add(k.group);
     this.scene.add(this.ground.mesh, this.buildingMesh,this.firs.group,this.garlands.group,this.parking.group);
+    this.buildingMesh.castShadow = this.buildingMesh.receiveShadow = true;
+    for (const k of [this.trees, this.pines, this.poplars, this.bushes, this.lamps, this.seats, this.roofProps, this.firs, this.parking]) {
+      k.group.traverse((o) => { if ((o as THREE.Mesh).isMesh) o.castShadow = true; });
+    }
     const {night,snow}=this.season;
     Object.assign(this.ground.mesh.material.uniforms,{uNight:night,uSnow:snow});
     buildingView.uNight=night;
@@ -413,6 +420,8 @@ export class CityDecorLayer implements CustomLayerInterface {
     this.map = map;
     this.renderer = new THREE.WebGLRenderer({ canvas: map.getCanvas(), context: gl, antialias: true });
     this.renderer.autoClear = false;
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
     // De nouvelles tuiles arrivent : on replace les objets (au plus une fois par seconde).
     // Seulement quand une nouvelle tuile de données arrive (et non à chaque événement de la carte).
     // Avec le préchargement, seules les tuiles qui touchent le quartier relancent la construction.
@@ -888,6 +897,7 @@ export class CityDecorLayer implements CustomLayerInterface {
     buildingView.uHoleR.value=Math.min(w*.53,h*.36)*Math.min(1,Math.max(0,(pitch-23)/20))*zoomFactor;
     const reach=pitch<30 ? 0 : Math.min(34, 9*Math.tan(pitch*Math.PI/180));
     for (const k of [this.trees,this.pines,this.poplars,this.firs]) k.clearView(px,pz,fx,fz,reach);
+    this.shadows.follow(px, pz);
     this.renderer.resetState();
     this.renderer.render(this.scene, this.camera);
   }
