@@ -128,7 +128,7 @@ export class Radar{
     }
     while(this.pins.length>sites.length)this.pins.pop()?.remove();
     const used=[{x:w/2,y:h/2},{x:9,y:9}];
-    const indexes=sites.map((_,i)=>i).sort((a,b)=>a===target?-1:b===target?1:a-b);
+    const indexes=sites.map((_,i)=>i).sort((a,b)=>a===target?-1:b===target?1:Number(sites[b].shop>=4)-Number(sites[a].shop>=4)||a-b);
     for(const i of indexes){
       const site=sites[i],v=point(site);
       if(!this.pins[i]){
@@ -136,7 +136,7 @@ export class Radar{
         pin.onclick=()=>this.select(i);this.panel.append(pin);
       }
       const pin=this.pins[i];
-      pin.hidden=i!==target&&(v.x<0||v.x>w||v.y<0||v.y>h);
+      pin.hidden=i!==target&&!(site.shop>=4&&distanceMeters(p,site)<120)&&(v.x<0||v.x>w||v.y<0||v.y>h);
       if(pin.hidden)continue;
       const label=site.label+' · '+Math.round(distanceMeters(p,site))+' m';
       pin.setAttribute('aria-label',label);pin.title=label;
