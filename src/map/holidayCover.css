@@ -38,8 +38,8 @@ body #hud .irl-intro{
 @keyframes winter-glint{0%,60%,100%{opacity:0}76%{opacity:1}}
 @media(prefers-reduced-motion:reduce){.winter-logo:after{animation:none;opacity:0}}
 .winter-cast{
-  z-index:0;top:19%;height:59%;width:auto;max-width:none;left:49%;
-  transform:translateX(-50%);filter:contrast(1.08) saturate(.82) drop-shadow(3px -1px 5px #addfff70);
+  z-index:0;top:19%;height:59%;width:auto;max-width:none;left:50%;
+  transform:translateX(-50%);filter:contrast(1.04) saturate(1.09) drop-shadow(3px -1px 5px #addfff70);
   mask-image:linear-gradient(#000 77%,transparent);
 }
 .winter-cast:not([src]){visibility:hidden}
