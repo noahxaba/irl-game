@@ -1,3 +1,4 @@
+import { Driving } from './input/driving';
 import { DistrictUI } from './map/district';
 import { installSurfaces } from './map/surfaces';
 import * as maplibregl from 'maplibre-gl';
@@ -131,6 +132,11 @@ const district = new DistrictUI(map, roads, hud.root, () => appearance, look => 
   appearance = next;
   applyAppearance(next);
 });
+const driving=new Driving(player,roads,hud.root,item=>{
+  controls.reset();player.stop();avatar.setVehicle(item);
+  if(item)hud.toast(item.name+' · Maintiens Frein pour reculer');
+});
+district.drive=item=>driving.enter(item);
 // Niveau du joueur sous son nom, d'après ce qu'il a fait en jeu.
 const showLevel = () => {
   const xp = experience(district.state);
@@ -141,6 +147,7 @@ window.setInterval(showLevel, 1000);
 
 /** Ouvre l'écran de création (au premier lancement, ou depuis le portrait en bas à gauche). */
 async function editCharacter(firstTime: boolean): Promise<void> {
+  driving.exit();
   paused = true;
   hud.bottomBar.style.visibility = 'hidden';
   const before = appearance;
@@ -170,6 +177,7 @@ async function teleportToGps(): Promise<boolean> {
     hud.toast('Position introuvable. Vérifie que la localisation est autorisée pour ce site.', 6000);
     return false;
   }
+  driving.exit();
   player.teleport(here);
   snapToStreet = true;
   hud.toast('Téléporté à ta position réelle.');
@@ -226,11 +234,13 @@ function tick(now: number): void {
   const dt = Math.min(0.1, (now - last) / 1000);
   last = now;
   if (!paused && !hud.root.querySelector('.overlay')) {
-    controls.tick();
+    if(!player.driving)controls.tick();
     camera.orient(dt, player);
-    player.update(dt, camera.bearing);
+    if(player.driving)driving.update(dt);
+    else player.update(dt, camera.bearing);
   } else {
     controls.reset();
+    driving.stop();
     player.stop();
   }
   avatar.setPose(player.position, player.heading, player.speed, dt, player.turnRate);
@@ -251,7 +261,7 @@ function tick(now: number): void {
     }
   }
   camera.update(dt, player);
-  district.tick(player.position, paused);
+  district.tick(player.position, paused,player.driving);
   frameBudget.frame(now);
   requestAnimationFrame(tick);
 }

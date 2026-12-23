@@ -2,10 +2,9 @@ import { type LngLat, offsetMeters } from '../core/geo';
 import type { TouchControls } from './touchControls';
 import type { Navigator } from '../map/roads';
 
-// Le modèle est agrandi à 1,85. Allures : marche jusqu'à 2,6 m/s, course jusqu'à 6,5, sprint jusqu'à 12.
-// Les clips capturés suivent jusque-là sans que les pieds glissent (sprint accéléré au plus de 1,35×).
-export const MAX_SPEED = 12;
-const JOG_SPEED = 6.5;
+// Préserver la zone de précision au centre du joystick.
+export const MAX_SPEED = 15;
+const JOG_SPEED = 8.5;
 const MAX_TURN_RATE = 750;
 const TURN_STIFFNESS = 21;
 const angleDiff = (from: number, to: number) => ((to - from + 540) % 360) - 180;
@@ -84,11 +83,11 @@ export class Player {
     const want = this.input.desire(this.position, this.heading, cameraBearingDeg, dt);
     const push = want ? Math.min(1, want.push) : 0;
     // Pas de 1/120 s au maximum. Même en cas de saccade, un déplacement
-    // élémentaire reste inférieur à huit centimètres.
+    // élémentaire reste inférieur à treize centimètres.
     const steps=Math.ceil(dt*120);
     const h=dt/steps;
     // Marche fine au centre, course à trois quarts, sprint en butée.
-    const target=push<=.5 ? 5.2*push : push<=.8 ? 2.6+(JOG_SPEED-2.6)*(push-.5)/.3 : JOG_SPEED+(MAX_SPEED-JOG_SPEED)*(push-.8)*5;
+    const target=push<=.5 ? 6.4*push : push<=.8 ? 3.2+(JOG_SPEED-3.2)*(push-.5)/.3 : JOG_SPEED+(MAX_SPEED-JOG_SPEED)*(push-.8)*5;
     const yaw=(want?.heading ?? 0)*Math.PI/180;
     const east=Math.sin(yaw);
     const north=Math.cos(yaw);
@@ -101,7 +100,7 @@ export class Player {
       const reversing=push>0 && alignment<-.5 && speed>.35;
       // Départ vif, puis l'élan se construit : plus on va vite, plus il faut de temps pour gagner encore.
       // Arrêt en quelques pas, plus long lancé à pleine vitesse. Freinage appuyé avant un demi-tour.
-      const tau=!push ? .06+speed*.009 : reversing ? .05 : alignment<.75 ? .08 : target<speed ? .1 : .07+speed*.014;
+      const tau=!push ? .05+speed*.005 : reversing ? .05 : alignment<.75 ? .08 : target<speed ? .1 : .065+speed*.009;
       const blend=1-Math.exp(-h/tau);
       // Virage serré lancé : on lève un peu le pied pour tourner, comme en vrai.
       const aim=reversing ? 0 : alignment<.5 && speed>JOG_SPEED ? Math.min(target,speed*.82) : target;
@@ -120,6 +119,11 @@ export class Player {
     }
     const rate=angleDiff(previous,this.heading)/dt;
     this.turnRate+=(rate-this.turnRate)*(1-Math.exp(-dt/.06));
+    this.savePosition(dt);
+  }
+
+  driving=false;
+  savePosition(dt:number){
     if(!this.persist)return;
     if (!this.speed && !this.saveTimer) return;
     this.saveTimer += dt;

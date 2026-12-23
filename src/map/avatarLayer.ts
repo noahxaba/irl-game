@@ -1,3 +1,4 @@
+import {model} from './parkedCars';
 import * as maplibregl from 'maplibre-gl';
 import type { CustomLayerInterface, Map as MlMap } from 'maplibre-gl';
 import * as THREE from 'three';
@@ -73,10 +74,31 @@ export class AvatarLayer implements CustomLayerInterface {
   }
 
   /** Remplace le personnage (ex. modèle 3D GLB chargé). */
+  private car?:THREE.Group;
+  setVehicle(item?:{shape:number;paint:number}){
+    if(this.car){
+      this.scene.remove(this.car);
+      for(const m of this.car.children){
+        if(m instanceof THREE.InstancedMesh){m.geometry.dispose();m.material.dispose();m.dispose();}
+      }
+      this.car=undefined;
+    }
+    this.rig.object.visible=!item;
+    if(!item)return;
+    const parts=model(item.shape);
+    for(const m of parts){
+      m.count=1;m.setMatrixAt(0,new THREE.Matrix4());m.castShadow=true;
+    }
+    parts[0].setColorAt(0,new THREE.Color(item.paint));
+    this.car=new THREE.Group().add(...parts);
+    this.scene.add(this.car);
+  }
+
   setRig(rig: CharacterRig): void {
     this.scene.remove(this.rig.object);
     this.rig.dispose?.();
     this.rig = rig;
+    rig.object.visible=!this.car;
     this.marker=this.findMarker(rig);
     this.scene.add(rig.object);
   }
@@ -99,7 +121,7 @@ export class AvatarLayer implements CustomLayerInterface {
 
   render(_gl: WebGLRenderingContext | WebGL2RenderingContext, options: maplibregl.CustomRenderMethodInput): void {
     const merc = maplibregl.MercatorCoordinate.fromLngLat([this.position.lng, this.position.lat], 0);
-    const s = merc.meterInMercatorCoordinateUnits() * this.displayScale;
+    const s = merc.meterInMercatorCoordinateUnits() * (this.car?1:this.displayScale);
 
     // Le perso est agrandi : on anime à sa vitesse "à son échelle" pour que les pieds ne glissent pas.
     if(this.marker){
@@ -114,7 +136,8 @@ export class AvatarLayer implements CustomLayerInterface {
       }
     }
     this.frameDt = this.dt;
-    this.rig.update(this.dt, this.speed / this.displayScale);
+    if(this.car)this.car.rotation.y=Math.PI-this.heading*Math.PI/180;
+    else this.rig.update(this.dt, this.speed / this.displayScale);
     this.dt = 0;
     // Cap : 0° = nord. En Three.js (et en glTF), le personnage regarde vers +z.
     this.rig.object.rotation.order = 'YXZ';

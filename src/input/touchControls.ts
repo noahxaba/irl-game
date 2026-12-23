@@ -34,7 +34,7 @@ const TAP_MS = 230;
 const TAP_SLOP = 12;
 /** Appui long : course, puis sprint quand on garde le doigt (montée en allure naturelle). */
 const HOLD_RUN = 0.8;
-const HOLD_SPRINT_AFTER = 0.9;
+const HOLD_SPRINT_AFTER = 0.55;
 /** Trajet après un toucher : course rapide, sprint sur les longues lignes droites. */
 const PATH_RUN = 0.86;
 

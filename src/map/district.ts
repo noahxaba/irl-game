@@ -130,10 +130,10 @@ export class DistrictUI{
     });
     this.target=this.data.job?area.sites.findIndex(t=>distanceMeters(t,this.data.job!)<1):-1;
   }
-  tick(p:LngLat,paused:boolean){
-    const jump=distanceMeters(p,this.pos)>1200;
+  tick(p:LngLat,paused:boolean,driving=false){
+    const jump=distanceMeters(p,this.pos)>1200||(!this.data.job&&this.area.sites.length>0&&distanceMeters(p,this.area.home)>=1200);
     this.pos=p;
-    this.progress(p,paused);
+    this.progress(p,paused||driving);
     if(jump){this.area={home:p,sites:[]};this.target=-1;this.pins.forEach(pin=>pin.remove());}
     if(paused){this.layer.hidden=true;return;}
     this.layer.hidden=false;
@@ -172,6 +172,7 @@ export class DistrictUI{
       this.arrow.style.transform='rotate('+(bearingDeg(p,dest)-this.map.getBearing())+'deg)';
     }
   }
+  drive?:(item:typeof catalog[number])=>void;
   private release?:()=>void;
   private dismiss(){
     this.release?.();this.release=undefined;
@@ -225,6 +226,9 @@ export class DistrictUI{
           b.append(el('b','',money(item.price)));
           b.disabled=owned||s.cash<item.price||!!this.warning;
           slot.append(b);
+        }
+        if(owned&&item.shop===5&&this.drive){
+          slot.append(button('Conduire · '+item.name,()=>{close();this.drive?.(item);},'dq-row drive-start'));
         }
       };
       const turn=(d:number)=>{cursor=(cursor+d+list.length)%list.length;paint();};
@@ -298,7 +302,7 @@ export class DistrictUI{
       }else if(site.shop>=4){
         if(here){
           display(catalog.filter(x=>x.shop===site.shop),true);
-          note('Collection 3D · '+(site.shop===4?'Tir':'Conduite')+' à venir.');
+          note(site.shop===4?'Collection 3D · Tir à venir.':'Retrouve tes véhicules dans Menu → Sac.');
         }
       }else if(site.shop===3){
         for(const n of [50,200])row('Déposer',money(n),()=>act({type:'bank',deposit:n}),!here||s.cash<n);
