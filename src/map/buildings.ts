@@ -470,6 +470,22 @@ varying vec4 vA; flat varying vec4 vB; flat varying vec4 vC; varying vec3 vPos;
 uniform float uNight,uSnow;
 uniform vec2 uPlayer; uniform vec2 uForward; uniform vec2 uHolePx; uniform float uHoleR;
 vec3 winGlow = vec3(0.0);
+// Matière photo des murs (textures CC0 Poly Haven) : détail de moyenne 0,5, multiplié par la couleur du mur.
+uniform sampler2D uBriqueC, uPierreC, uEnduitC, uBetonC, uBriqueN, uPierreN, uEnduitN, uBetonN;
+uniform float uPhoto;
+vec3 facadeN = vec3(0.0, 0.0, 1.0);
+float facadeNK = 0.0;
+// Brique : 2,2 m par motif (briques un peu plus grandes que nature, pour rester lisibles vues de la rue).
+// style : 0 classique, 1 verre, 2 maison, 3 bureaux, 4 brique, 5 église, 6 entrepôt. m = position sur le mur en mètres.
+vec3 facadePhoto(float style, vec2 m, out vec3 nrm) {
+  vec4 c; vec3 n;
+  if (style > 3.5 && style < 4.5 || style > 5.5) { vec2 q = m / 2.2; c = texture(uBriqueC, q); n = texture(uBriqueN, q).xyz; }
+  else if (style < 0.5 || (style > 4.5 && style < 5.5)) { vec2 q = m / 3.0; c = texture(uPierreC, q); n = texture(uPierreN, q).xyz; }
+  else if (style > 1.5 && style < 2.5) { vec2 q = m / 2.0; c = texture(uEnduitC, q); n = texture(uEnduitN, q).xyz; }
+  else { vec2 q = m / 2.7; c = texture(uBetonC, q); n = texture(uBetonN, q).xyz; }
+  nrm = normalize(n * 2.0 - 1.0);
+  return c.rgb * 2.0;
+}
 float hash12(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
 // Masque de rectangle anti-crénelé (bords adoucis d'un pixel).
 float box(vec2 f, vec2 lo, vec2 hi, vec2 w) {
@@ -520,6 +536,9 @@ if (vA.w < 0.5) {
   float style = vC.x, awn = vC.y, litRate = vC.z, seed = vC.w;
   float y = vPos.y;
   vec3 wall = diffuseColor.rgb;
+  vec3 photoN;
+  vec3 photo = facadePhoto(style, vec2(u, y), photoN);
+  wall *= mix(vec3(1.0), photo, uPhoto);
   vec3 col = wall;
   float gh = awn >= 0.0 ? max(fh * 1.25, 3.6) : fh; // rez-de-chaussée plus haut s'il y a des commerces
   bool groundZone = y - base < gh && base < 0.5;
@@ -629,7 +648,7 @@ if (vA.w < 0.5) {
     winGlow += lit ? litCol * 0.35 * win : vec3(0.0);
   } else if (style < 4.5) {
     // --- Brique : appareil décalé, linteaux et appuis en pierre claire ---
-    col = brickWall(wall, u, y, seed);
+    col = uPhoto > 0.5 ? wall : brickWall(wall, u, y, seed);
     float win = box(f, vec2(0.31, 0.22), vec2(0.69, 0.8), w);
     float reveal = box(f, vec2(0.29, 0.2), vec2(0.71, 0.81), w);
     float lintel = box(f, vec2(0.26, 0.8), vec2(0.74, 0.9), w);
@@ -663,7 +682,7 @@ if (vA.w < 0.5) {
     winGlow += win * stain * (.25 + 2.5 * uNight) * .5;
   } else {
     // --- Entrepôt : brique et grandes verrières à petits carreaux ---
-    col = brickWall(wall, u, y, seed);
+    col = uPhoto > 0.5 ? wall : brickWall(wall, u, y, seed);
     float win = box(f, vec2(0.12, 0.28), vec2(0.88, 0.86), w);
     float frame = box(f, vec2(0.1, 0.25), vec2(0.9, 0.88), w);
     vec2 g = vec2(u / 0.62, y / 0.55);
@@ -675,6 +694,9 @@ if (vA.w < 0.5) {
     col = mix(col, glass, win);
     winGlow += lit ? litCol * 0.4 * win : vec3(0.0);
   }
+  // Relief de la matière photo, seulement là où le mur est resté nu (pas sur les vitres ni les stores).
+  facadeN = photoN;
+  facadeNK = uPhoto * (1.0 - smoothstep(0.02, 0.07, distance(col, wall))) * detail;
   // Relief architectural en espace facade, filtre suivant la taille du pixel.
   float lintel = 1.0 - smoothstep(.0,.105+w.y,1.0-f.y);
   float cornice = 1.0 - smoothstep(.0,.035+w.y,f.y);
@@ -737,10 +759,37 @@ if (vA.w < 0.5) {
 }
 `;
 
+/**
+ * Textures photo des murs (brique, pierre de taille, enduit, béton), tirées de Poly Haven (licence CC0) et
+ * préparées par tools/facades/prep.py. Elles se répètent en mètres sur les murs ; les mipmaps et le filtrage
+ * anisotrope évitent le fourmillement au loin. ?facades=dessin = anciens murs 100 % dessinés.
+ */
+const PHOTO = new URLSearchParams(location.search).get('facades') !== 'dessin';
+let facadeUniforms: Record<string, { value: unknown }> | null = null;
+function facadeTextures(): Record<string, { value: unknown }> {
+  if (facadeUniforms) return facadeUniforms;
+  const loader = new THREE.TextureLoader();
+  const load = (name: string) => {
+    const t = loader.load(`./textures/facades/${name}.webp`);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.anisotropy = 8;
+    // Détail en valeurs linéaires (moyenne 0,5 = couleur du mur inchangée), même pour la couleur.
+    t.colorSpace = THREE.NoColorSpace;
+    return { value: t };
+  };
+  facadeUniforms = { uPhoto: { value: PHOTO ? 1 : 0 } };
+  for (const n of ['brique', 'pierre', 'enduit', 'beton']) {
+    const key = n[0].toUpperCase() + n.slice(1);
+    facadeUniforms[`u${key}C`] = load(`${n}_col`);
+    facadeUniforms[`u${key}N`] = load(`${n}_nrm`);
+  }
+  return facadeUniforms;
+}
+
 export function buildingMaterial(): THREE.MeshLambertMaterial {
   const m = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
   m.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, buildingView);
+    Object.assign(shader.uniforms, buildingView, facadeTextures());
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nattribute vec4 aA; attribute vec4 aB; attribute vec4 aC;\nvarying vec4 vA; flat varying vec4 vB; flat varying vec4 vC; varying vec3 vPos;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvA = aA; vB = aB; vC = aC; vPos = position;')
@@ -750,7 +799,13 @@ export function buildingMaterial(): THREE.MeshLambertMaterial {
       .replace('#include <common>', `#include <common>\n${FRAG_HEAD}`)
       .replace('#include <color_fragment>', `#include <color_fragment>\n${FRAG_BODY}`)
       // Normales déjà orientées vers l'extérieur : on ne les retourne pas selon la face vue.
-      .replace('#include <normal_fragment_begin>', THREE.ShaderChunk.normal_fragment_begin.replace('gl_FrontFacing ? 1.0 : - 1.0', '1.0'))
+      .replace('#include <normal_fragment_begin>', THREE.ShaderChunk.normal_fragment_begin.replace('gl_FrontFacing ? 1.0 : - 1.0', '1.0') + `
+  // Relief des briques, des pierres et de l'enduit (repère du mur : horizontale, verticale, normale).
+  if (facadeNK > 0.0 && abs(normal.y) < 0.5) {
+    vec3 B = vec3(0.0, 1.0, 0.0);
+    vec3 T = normalize(cross(B, normal));
+    normal = normalize(mix(normal, normalize(T * facadeN.x + B * facadeN.y + normal * facadeN.z), facadeNK * 0.85));
+  }`)
       .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += winGlow;');
   };
   return m;

@@ -18,3 +18,9 @@
   Converties par `tools/rocketbox/` : squelette renommé comme celui des clips de mouvement, même pose de repos,
   textures réduites (1024 px, WebP). Vignettes du créateur (`public/ui/people.webp`) recadrées depuis les images
   d'aperçu de la même banque. Prénoms donnés par le jeu.
+
+# Crédits des textures
+
+- `public/textures/facades/` : matières des murs (brique « Red Brick », pierre « Sandstone Blocks 08 »,
+  enduit « White Stucco », béton « Concrete Wall 008 ») tirées de Poly Haven (polyhaven.com, licence CC0).
+  Préparées par `tools/facades/prep.py` (détail de couleur et relief réduits, WebP).
